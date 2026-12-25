@@ -1,12 +1,12 @@
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { ActivatedRoute, provideRouter } from '@angular/router';
+import { Subject, of } from 'rxjs';
 import { KitchenDisplayComponent } from './kitchen-display.component';
 import { ApiService } from '../services/api.service';
 import { AudioService } from '../services/audio.service';
 import { PermissionService } from '../services/permission.service';
 import { provideTranslateService, TranslateService } from '@ngx-translate/core';
 import { RouterTestingModule } from '@angular/router/testing';
-import { of } from 'rxjs';
 
 describe('KitchenDisplayComponent', () => {
   let orderUpdates$: Subject<unknown>;
@@ -368,5 +368,142 @@ describe('KitchenDisplayComponent', () => {
     c.toggleStaffUrgent(order);
     expect(mockApi.setOrderStaffUrgent).toHaveBeenCalledWith(42, true);
     expect(c.orders()[0].staff_urgent).toBe(true);
+  });
+});
+
+describe('KitchenDisplayComponent Phase 3 routing, cancelled visibility, allergies & concurrency', () => {
+  it('routes all non-beverage categories to kitchen and beverages to bar without custom stations, keeps cancelled items, and handles 409 conflicts', async () => {
+    const { HttpErrorResponse } = await import('@angular/common/http');
+    const orders = [
+      {
+        id: 77,
+        status: 'pending',
+        table_name: 'T7',
+        table_allergies: 'Peanut Allergy',
+        created_at: new Date().toISOString(),
+        total_cents: 2500,
+        items: [
+          {
+            id: 11,
+            product_name: 'Tomato Soup',
+            quantity: 1,
+            status: 'pending',
+            price_cents: 700,
+            category: 'Starters',
+            allergens: 'Dairy',
+          },
+          {
+            id: 12,
+            product_name: 'Chocolate Lava Cake',
+            quantity: 1,
+            status: 'cancelled',
+            price_cents: 900,
+            category: 'Desserts',
+          },
+          {
+            id: 13,
+            product_name: 'Fresh Lime Soda',
+            quantity: 1,
+            status: 'pending',
+            price_cents: 400,
+            category: 'Beverages',
+          },
+        ],
+      },
+    ];
+
+    const apiMock = jasmine.createSpyObj<ApiService>('ApiService', [
+      'getOrders',
+      'connectWebSocket',
+      'getKitchenStations',
+      'getKitchenDisplaySettings',
+      'updateOrderItemStatus',
+      'getCurrentUser',
+    ]);
+    apiMock.orderUpdates$ = of();
+    apiMock.getCurrentUser.and.returnValue({ role: 'kitchen', tenant_id: 1 } as any);
+    apiMock.getOrders.and.returnValue(of(orders as any));
+    apiMock.getKitchenStations.and.returnValue(of([]));
+    apiMock.getKitchenDisplaySettings.and.returnValue(of({} as any));
+    apiMock.updateOrderItemStatus.and.returnValue(
+      new (await import('rxjs')).Observable((sub) => {
+        sub.error(new HttpErrorResponse({ status: 409, error: { detail: 'Conflict' } }));
+      }),
+    );
+
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [KitchenDisplayComponent],
+      providers: [
+        provideRouter([]),
+        provideTranslateService({ fallbackLang: 'en' }),
+        { provide: ApiService, useValue: apiMock },
+        {
+          provide: AudioService,
+          useValue: { playNewOrder: () => {}, playUrgentAlert: () => {}, setEnabled: () => {} },
+        },
+        {
+          provide: PermissionService,
+          useValue: {
+            getCurrentUser: () => ({ id: 1, role: 'kitchen' }),
+            hasPermission: () => true,
+            canUpdateOrderItemStatus: () => true,
+            isWaiter: () => false,
+            isOwnerOrAdmin: () => false,
+          },
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: { data: { view: 'kitchen' }, queryParamMap: { get: () => null } },
+            data: of({ view: 'kitchen' }),
+            queryParamMap: of({ get: () => null }),
+            queryParams: of({}),
+          },
+        },
+      ],
+    }).compileComponents();
+
+    const translate = TestBed.inject(TranslateService);
+    translate.setFallbackLang('en');
+    translate.use('en');
+
+    const fixture = TestBed.createComponent(KitchenDisplayComponent);
+    fixture.detectChanges();
+    const cmp = fixture.componentInstance;
+
+    // Kitchen view shows Starters (pending) + Desserts (cancelled) and excludes Beverages
+    const kitchenActive = cmp.activeOrders();
+    expect(kitchenActive.length).toBe(1);
+    expect(kitchenActive[0].items.map((i) => i.product_name)).toEqual([
+      'Tomato Soup',
+      'Chocolate Lava Cake',
+    ]);
+
+    const sorted = cmp.getSortedItems(kitchenActive[0].items);
+    expect(sorted.map((i) => i.status)).toEqual(['pending', 'cancelled']);
+
+    // Allergy tags rendered in DOM
+    const dom = fixture.nativeElement as HTMLElement;
+    expect(dom.querySelector('[data-testid="kitchen-table-allergy"]')?.textContent).toContain('Peanut Allergy');
+    expect(dom.querySelector('[data-testid="kitchen-item-allergy"]')?.textContent).toContain('Dairy');
+    expect(dom.querySelector('[data-testid="kitchen-cancelled-badge"]')).toBeTruthy();
+
+    // Bar view shows ONLY Beverages
+    cmp.viewMode.set('bar');
+    const barActive = cmp.activeOrders();
+    expect(barActive.length).toBe(1);
+    expect(barActive[0].items.map((i) => i.product_name)).toEqual(['Fresh Lime Soda']);
+
+    // Updating item passes expectedCurrentStatus and handles 409 conflict banner + reload
+    cmp.updateItemStatus(77, 11, 'preparing');
+    expect(apiMock.updateOrderItemStatus).toHaveBeenCalledWith(
+      77,
+      11,
+      'preparing',
+      undefined,
+      'pending',
+    );
+    expect(cmp.conflictBanner()).toBeTruthy();
   });
 });

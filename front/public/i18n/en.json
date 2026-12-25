@@ -1189,7 +1189,9 @@
     "BULK_PRICE_CONFIRM": "Apply to {{count}} products",
     "BULK_PRICE_CONFIRMING": "Applying…",
     "BULK_PRICE_SUCCESS": "Updated {{updated}} prices ({{skipped}} unchanged).",
-    "BULK_PRICE_ROUNDING_10": "Nearest ten cents (e.g. 2.70, 3.10, 21.10)"
+    "BULK_PRICE_ROUNDING_10": "Nearest ten cents (e.g. 2.70, 3.10, 21.10)",
+    "ALLERGENS_LABEL": "Allergens",
+    "ALLERGENS_PLACEHOLDER": "e.g. Peanuts, Dairy, Gluten"
   },
   "CATALOG": {
     "TITLE": "Product Catalog",
@@ -1550,7 +1552,16 @@
     "COURSE": "Course",
     "HELD": "Held",
     "HOLD": "Hold",
-    "FIRE": "Fire"
+    "FIRE": "Fire",
+    "MODIFIER_REMOVE": "Remove: {{items}}",
+    "MODIFIER_ADD": "Add: {{items}}",
+    "MODIFIER_SUB": "Sub: {{items}}",
+    "JUST_NOW": "< 1m ago",
+    "MINS_AGO": "{{count}}m ago",
+    "HOURS_AGO": "{{count}}h ago",
+    "REFRESH_LT_10S": "< 10s",
+    "TABLE_ALLERGY_WARNING": "Allergy warning",
+    "CONFLICT_RELOADED": "Another staff member updated this item; reloaded latest state."
   },
   "BAR_DISPLAY": {
     "TITLE": "Bar display"

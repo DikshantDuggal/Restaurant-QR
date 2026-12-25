@@ -5745,6 +5745,20 @@ def list_orders(
     hub_by_order = hub_ff.fulfillments_by_order_ids(
         session, [o.id for o in orders if o.id is not None]
     )
+    table_allergies_map: dict[int, str] = {}
+    order_table_ids = list({o.table_id for o in orders if o.table_id is not None})
+    if order_table_ids:
+        for res_row in session.exec(
+            select(models.Reservation).where(
+                models.Reservation.tenant_id == current_user.tenant_id,
+                models.Reservation.table_id.in_(order_table_ids),
+                models.Reservation.status == models.ReservationStatus.seated,
+                models.Reservation.allergies_has == True,  # noqa: E712
+            )
+        ).all():
+            if res_row.table_id is not None:
+                detail = (getattr(res_row, "allergies_detail", None) or "").strip()
+                table_allergies_map[res_row.table_id] = detail or "Allergies reported"
     group_for_user = rg.get_group_for_tenant(session, current_user.tenant_id)
     can_request_hub = bool(
         group_for_user
@@ -5885,6 +5899,7 @@ def list_orders(
                     "kitchen_station_name": knm,
                     "kitchen_station_route": krt,
                     "skip_kitchen": product_skips_kitchen(prod),
+                    "allergens": getattr(prod, "allergens", None) if prod else None,
                     "course": normalize_course(getattr(oi, "course", None)),
                     "held": bool(getattr(oi, "held", False)),
                 }
@@ -5962,6 +5977,7 @@ def list_orders(
             "tip_amount_cents": getattr(order, "tip_amount_cents", None),
             "tip_attributed_user_id": getattr(order, "tip_attributed_user_id", None),
             "total_cents": total_cents,
+            "table_allergies": table_allergies_map.get(order.table_id) if order.table_id else None,
             "removed_items_count": len([item for item in all_items if item.removed_by_customer]),
             "can_request_hub_fulfillment": can_request_hub and order.id not in hub_by_order,
         }
@@ -7712,19 +7728,38 @@ def update_order_item_status(
         raise HTTPException(status_code=404, detail="Order not found")
     
     item = session.exec(
-        select(models.OrderItem).where(
+        select(models.OrderItem)
+        .where(
             models.OrderItem.id == item_id,
-            models.OrderItem.order_id == order_id
+            models.OrderItem.order_id == order_id,
         )
+        .with_for_update()
     ).first()
     
     if not item:
         raise HTTPException(status_code=404, detail="Order item not found")
 
+    if item.removed_by_customer or item.removed_by_user_id is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Item is removed and cannot change status",
+        )
+
     if bool(getattr(item, "held", False)):
         raise HTTPException(
             status_code=400,
             detail="Item is held; fire it before changing status",
+        )
+
+    if (
+        status_update.expected_current_status is not None
+        and item.status != status_update.expected_current_status
+    ):
+        cur_val = item.status.value if hasattr(item.status, "value") else str(item.status)
+        exp_val = status_update.expected_current_status.value
+        raise HTTPException(
+            status_code=409,
+            detail=f"Concurrent update conflict: item is '{cur_val}', expected '{exp_val}'",
         )
     
     # Update item status
@@ -7824,10 +7859,12 @@ def update_order_items_batch_status(
             )
         seen.add(entry.item_id)
         item = session.exec(
-            select(models.OrderItem).where(
+            select(models.OrderItem)
+            .where(
                 models.OrderItem.id == entry.item_id,
                 models.OrderItem.order_id == order_id,
             )
+            .with_for_update()
         ).first()
         if not item:
             raise HTTPException(
@@ -7843,6 +7880,16 @@ def update_order_items_batch_status(
             raise HTTPException(
                 status_code=400,
                 detail=f"Item {entry.item_id} is held; fire it before changing status",
+            )
+        if (
+            entry.expected_current_status is not None
+            and item.status != entry.expected_current_status
+        ):
+            cur_val = item.status.value if hasattr(item.status, "value") else str(item.status)
+            exp_val = entry.expected_current_status.value
+            raise HTTPException(
+                status_code=409,
+                detail=f"Concurrent update conflict on item {entry.item_id}: is '{cur_val}', expected '{exp_val}'",
             )
         old_status = item.status
         if old_status == entry.status:

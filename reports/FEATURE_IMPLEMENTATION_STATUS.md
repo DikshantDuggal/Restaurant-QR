@@ -23,11 +23,11 @@ Status Legend:
 ## Area B - Kitchen & Bar Operations
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Separate kitchen/bar queues & station routing | `PARTIAL (EXISTING BASELINE)` | Fix default non-station `VIEW_CATEGORY` bug dropping Starters/Desserts/Sides | PARTIAL (EXISTING BASELINE) |
-| Prep timers, SLA indicators, priority, ready pickup notices | `WORKING (UNIT TESTED)` | Preserve (`test_kitchen_sla.py` + `test_kitchen_stations.py` pass) | PARTIAL (EXISTING BASELINE) |
-| Allergy warnings on KDS tickets & product allergy tags | `NOT STARTED` | Propagate product/reservation allergy tags cleanly to KDS | NOT STARTED |
-| Cancelled-item visibility on KDS | `NOT STARTED` | Show cancelled/voided items badge cleanly for kitchen awareness | NOT STARTED |
-| Concurrent item status update protection | `NOT STARTED` | Optimistic version / expected status guard (`409 Conflict`) + concurrent tests | NOT STARTED |
+| Separate kitchen/bar queues & station routing | `PARTIAL (EXISTING BASELINE)` | Fixed default non-station routing so `kitchen` receives all non-beverage food categories while `bar` receives beverages (`kitchen-display.component.ts`, `kitchen-display.component.spec.ts`) | COMPLETE & VERIFIED |
+| Prep timers, SLA indicators, priority, ready pickup notices, WS resync | `WORKING (UNIT TESTED)` | Preserved existing timers/SLA/stations (`test_kitchen_sla.py`, `test_kitchen_stations.py`) and wired `wsReconnected$` background reload | COMPLETE & VERIFIED |
+| Allergy warnings on KDS tickets & product allergy tags | `NOT STARTED` | Added `Product.allergens` migration (`20261225101500`), batch-loaded seated reservation `table_allergies` on `GET /orders`, product editor input, and KDS warning badges | COMPLETE & VERIFIED |
+| Cancelled-item visibility on KDS | `NOT STARTED` | Kept `cancelled` items visible in KDS sorted item lists with strikethrough and localized cancelled badge | COMPLETE & VERIFIED |
+| Concurrent item status update protection | `NOT STARTED` | Enforced `expected_current_status` with PostgreSQL `.with_for_update()` returning `409 Conflict` on stale transitions + KDS conflict banner/reload (`test_kds_phase3_concurrency.py`) | COMPLETE & VERIFIED |
 
 ## Area C - Waiter & Floor Management
 | Requirement | Baseline State | Target Work | Status |

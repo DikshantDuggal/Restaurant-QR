@@ -161,6 +161,10 @@ import { ProductBulkPriceComponent } from './product-bulk-price.component';
                      <input id="ingredients" type="text" [(ngModel)]="formData.ingredients" name="ingredients" [placeholder]="'PRODUCTS.INGREDIENTS_PLACEHOLDER' | translate" [readonly]="!canEditProducts()">
                    </div>
                    <div class="form-group">
+                     <label for="allergens">{{ 'PRODUCTS.ALLERGENS_LABEL' | translate }}</label>
+                     <input id="allergens" type="text" [(ngModel)]="formData.allergens" name="allergens" maxlength="300" [placeholder]="'PRODUCTS.ALLERGENS_PLACEHOLDER' | translate" [readonly]="!canEditProducts()">
+                   </div>
+                   <div class="form-group">
                      <label for="description">{{ 'PRODUCTS.DESCRIPTION_LABEL' | translate }}</label>
                      <textarea id="description" [(ngModel)]="formData.description" name="description" [placeholder]="'PRODUCTS.DESCRIPTION_PLACEHOLDER' | translate" rows="3" [readonly]="!canEditProducts()"></textarea>
                    </div>
@@ -760,6 +764,7 @@ export class ProductsComponent implements OnInit {
     price: number;
     cost: number | null;
     ingredients: string;
+    allergens: string;
     description: string;
     category: string;
     subcategory: string;
@@ -778,6 +783,7 @@ export class ProductsComponent implements OnInit {
     price: 0,
     cost: null,
     ingredients: '',
+    allergens: '',
     description: '',
     category: '',
     subcategory: '',
@@ -1153,6 +1159,7 @@ export class ProductsComponent implements OnInit {
       price: product.price_cents / 100,
       cost: product.cost_cents != null ? product.cost_cents / 100 : null,
       ingredients: product.ingredients || '',
+      allergens: product.allergens || '',
       description: product.description || '',
       category: product.category || '',
       subcategory: product.subcategory || '',
@@ -1183,6 +1190,7 @@ export class ProductsComponent implements OnInit {
       price: 0,
       cost: null,
       ingredients: '',
+      allergens: '',
       description: '',
       category: '',
       subcategory: '',
@@ -1209,6 +1217,7 @@ export class ProductsComponent implements OnInit {
       price: 0,
       cost: null,
       ingredients: '',
+      allergens: '',
       description: '',
       category: '',
       subcategory: '',
@@ -1573,6 +1582,7 @@ export class ProductsComponent implements OnInit {
       price_cents: Math.round(this.formData.price * 100),
       cost_cents: this.formData.cost != null && this.formData.cost >= 0 ? Math.round(this.formData.cost * 100) : undefined,
       ingredients: this.formData.ingredients || undefined,
+      allergens: this.formData.allergens?.trim() || null,
       description: this.formData.description || undefined,
       category: this.formData.category || undefined,
       subcategory: this.formData.subcategory || undefined,

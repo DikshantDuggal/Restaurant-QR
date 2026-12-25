@@ -102,7 +102,7 @@ function exitDocumentFullscreen(): Promise<void> | void {
   }
 }
 
-/** Category filter: kitchen = main course only, bar = beverages only. */
+/** Route mapping: kitchen = all food categories (non-beverage), bar = Beverages. */
 const VIEW_CATEGORY: Record<string, string> = {
   kitchen: 'Main Course',
   bar: 'Beverages',
@@ -171,6 +171,11 @@ const VIEW_CATEGORY: Record<string, string> = {
       </header>
 
       <main class="kitchen-main">
+        @if (conflictBanner()) {
+          <div class="conflict-alert-banner" role="alert" data-testid="kitchen-conflict-banner">
+            {{ conflictBanner() }}
+          </div>
+        }
         @if (loading()) {
           <div class="empty-state">
             <p>{{ 'ORDERS.LOADING' | translate }}</p>
@@ -201,6 +206,9 @@ const VIEW_CATEGORY: Record<string, string> = {
                     <span class="order-table">{{ order.table_name }}</span>
                     @if (order.staff_urgent) {
                       <span class="urgent-badge">{{ 'KITCHEN_DISPLAY.URGENT' | translate }}</span>
+                    }
+                    @if (order.table_allergies) {
+                      <span class="allergy-badge" data-testid="kitchen-table-allergy">⚠ {{ 'KITCHEN_DISPLAY.TABLE_ALLERGY_WARNING' | translate }}: {{ order.table_allergies }}</span>
                     }
                     @if (order.customer_name) {
                       <span class="order-customer">{{ 'ORDERS.CUSTOMER' | translate }}: {{ order.customer_name }}</span>
@@ -264,9 +272,15 @@ const VIEW_CATEGORY: Record<string, string> = {
                 <ul class="order-items">
                   @for (item of getSortedItems(order.items); track item.id) {
                     @if (!item.removed_by_customer) {
-                      <li class="order-item" [class.item-held]="!!item.held" [attr.data-testid]="item.held ? 'kitchen-item-held' : 'kitchen-item-active'">
+                      <li class="order-item" [class.item-held]="!!item.held" [class.item-cancelled]="item.status === 'cancelled'" [attr.data-testid]="item.status === 'cancelled' ? 'kitchen-item-cancelled' : (item.held ? 'kitchen-item-held' : 'kitchen-item-active')">
                         <span class="item-qty">{{ item.quantity }}×</span>
                         <span class="item-name">{{ item.product_name }}</span>
+                        @if (item.allergens) {
+                          <span class="allergy-badge item-allergy-badge" data-testid="kitchen-item-allergy">⚠ {{ item.allergens }}</span>
+                        }
+                        @if (item.status === 'cancelled') {
+                          <span class="cancelled-badge" data-testid="kitchen-cancelled-badge">{{ 'ITEM_STATUS.cancelled' | translate }}</span>
+                        }
                         @if (coursePacingEnabled() && (item.course ?? 1) > 0) {
                           <span class="item-badge" data-testid="kitchen-item-course">{{ 'KITCHEN_DISPLAY.COURSE' | translate }} {{ item.course ?? 1 }}</span>
                         }
@@ -769,6 +783,49 @@ const VIEW_CATEGORY: Record<string, string> = {
       border-left: 3px solid #94a3b8;
       padding-left: var(--space-2);
     }
+    .order-item.item-cancelled {
+      opacity: 0.78;
+      border-left: 3px solid #dc2626;
+      padding-left: var(--space-2);
+      background: rgba(220, 38, 38, 0.06);
+      border-radius: 4px;
+    }
+    .order-item.item-cancelled .item-name {
+      text-decoration: line-through;
+      color: #b91c1c;
+    }
+    .conflict-alert-banner {
+      background: rgba(220, 38, 38, 0.14);
+      border: 1px solid #dc2626;
+      color: #991b1b;
+      padding: var(--space-3) var(--space-4);
+      border-radius: var(--radius-md);
+      font-weight: 600;
+      margin-bottom: var(--space-4);
+    }
+    .allergy-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #fee2e2;
+      border: 1px solid #ef4444;
+      color: #991b1b;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .cancelled-badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(220, 38, 38, 0.16);
+      color: #b91c1c;
+      text-transform: uppercase;
+    }
     .course-badge,
     .held-badge {
       display: inline-flex;
@@ -1008,6 +1065,7 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
 
   private refreshIntervalId: ReturnType<typeof setInterval> | null = null;
   private wsSub: Subscription | null = null;
+  private wsReconnectSub: Subscription | null = null;
   private routeDataSub: Subscription | null = null;
   private queryParamSub: Subscription | null = null;
   private initialLoadDone = false;
@@ -1015,10 +1073,12 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
 
   orders = signal<Order[]>([]);
   loading = signal(true);
+  conflictBanner = signal<string>('');
+  private conflictTimer: ReturnType<typeof setTimeout> | null = null;
   lastRefreshAt = signal<Date | null>(null);
   soundEnabled = signal(true);
   itemStatusDropdownOpen = signal<string | null>(null);
-  /** 'kitchen' = cocina (Main Course), 'bar' = beverages only */
+  /** 'kitchen' = all non-beverage food stations, 'bar' = beverages only */
   viewMode = signal<'kitchen' | 'bar'>('kitchen');
   /** Loaded prep stations; filtered per view by display_route */
   kitchenStations = signal<KitchenStation[]>([]);
@@ -1075,39 +1135,46 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
       .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
   });
 
-  /** Orders that are active (including paid but not yet delivered); category or station filter. */
+  /** Orders that are active (including paid but not yet delivered); route kitchen vs bar with optional station filter. */
   activeOrders = computed(() => {
     const view = this.viewMode();
-    const category = VIEW_CATEGORY[view] ?? '';
     const routeKey = view === 'bar' ? 'bar' : 'kitchen';
     const useStations = this.stationsForCurrentView().length > 0;
     const sel = this.stationSelection();
 
-    const itemVisible = (i: OrderItem): boolean => {
+    const itemMatchesRoute = (i: OrderItem): boolean => {
       if (i.removed_by_customer) return false;
-      if (!(i.status === 'pending' || i.status === 'preparing' || i.status === 'ready')) return false;
       // Ready-made / skip-kitchen lines never appear on KDS (#454)
       if (i.skip_kitchen || i.kitchen_station_route === 'none') return false;
-      if (!useStations) {
-        return i.category === category;
-      }
       const kr =
         i.kitchen_station_route ||
         (i.category === 'Beverages' ? 'bar' : 'kitchen');
       if (kr !== routeKey) return false;
-      if (sel === 'all') return true;
-      return i.kitchen_station_id === sel;
+      if (useStations && sel !== 'all') {
+        return i.kitchen_station_id === sel;
+      }
+      return true;
     };
+
+    const isActivePrepItem = (i: OrderItem): boolean =>
+      itemMatchesRoute(i) &&
+      (i.status === 'pending' || i.status === 'preparing' || i.status === 'ready');
+
+    const isVisibleTicketItem = (i: OrderItem): boolean =>
+      itemMatchesRoute(i) &&
+      (i.status === 'pending' ||
+        i.status === 'preparing' ||
+        i.status === 'ready' ||
+        i.status === 'cancelled');
 
     const list = this.orders().filter((o) => {
       if (!['pending', 'preparing', 'ready', 'partially_delivered', 'paid'].includes(o.status)) return false;
-      const items = (o.items ?? []).filter(itemVisible);
-      return items.length > 0;
+      return (o.items ?? []).some(isActivePrepItem);
     });
     const mapped = list.map((o) => ({
       ...o,
       staff_urgent: !!o.staff_urgent,
-      items: (o.items ?? []).filter(itemVisible),
+      items: (o.items ?? []).filter(isVisibleTicketItem),
     }));
     return mapped.sort((a, b) => {
       if (!!a.staff_urgent !== !!b.staff_urgent) {
@@ -1123,7 +1190,11 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
     const at = this.lastRefreshAt();
     if (!at) return '—';
     const sec = Math.floor((Date.now() - at.getTime()) / 1000);
-    if (sec < 10) return '< 10s';
+    if (sec < 10) {
+      const k = 'KITCHEN_DISPLAY.REFRESH_LT_10S';
+      const tr = this.translate.instant(k);
+      return tr && tr !== k ? tr : '< 10s';
+    }
     if (sec < 60) return `${sec}s`;
     const min = Math.floor(sec / 60);
     return `${min}m`;
@@ -1182,6 +1253,11 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
           this.loadOrders({ background: true });
         }
       });
+      if (this.api.wsReconnected$) {
+        this.wsReconnectSub = this.api.wsReconnected$.subscribe(() => {
+          this.loadOrders({ background: true });
+        });
+      }
     } catch {
       // continue without WebSocket
     }
@@ -1212,6 +1288,11 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
       this.pickupNoticeFeedbackTimer = null;
     }
     this.wsSub?.unsubscribe();
+    this.wsReconnectSub?.unsubscribe();
+    if (this.conflictTimer) {
+      clearTimeout(this.conflictTimer);
+      this.conflictTimer = null;
+    }
     this.routeDataSub?.unsubscribe();
     this.queryParamSub?.unsubscribe();
     document.removeEventListener('click', this.closeItemStatusDropdown);
@@ -1642,10 +1723,20 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
   private formatLineModifiersFromJson(m: OrderLineModifiers | null | undefined): string {
     if (!m) return '';
     const parts: string[] = [];
-    if (m.remove?.length) parts.push(`Remove: ${m.remove.join(', ')}`);
-    if (m.add?.length) parts.push(`Add: ${m.add.join(', ')}`);
+    if (m.remove?.length) {
+      const items = m.remove.join(', ');
+      const tr = this.translate.instant('KITCHEN_DISPLAY.MODIFIER_REMOVE', { items });
+      parts.push(tr && tr !== 'KITCHEN_DISPLAY.MODIFIER_REMOVE' ? tr : `Remove: ${items}`);
+    }
+    if (m.add?.length) {
+      const items = m.add.join(', ');
+      const tr = this.translate.instant('KITCHEN_DISPLAY.MODIFIER_ADD', { items });
+      parts.push(tr && tr !== 'KITCHEN_DISPLAY.MODIFIER_ADD' ? tr : `Add: ${items}`);
+    }
     if (m.substitute?.length) {
-      parts.push(`Sub: ${m.substitute.map(s => `${s.from}→${s.to}`).join(', ')}`);
+      const items = m.substitute.map(s => `${s.from}→${s.to}`).join(', ');
+      const tr = this.translate.instant('KITCHEN_DISPLAY.MODIFIER_SUB', { items });
+      parts.push(tr && tr !== 'KITCHEN_DISPLAY.MODIFIER_SUB' ? tr : `Sub: ${items}`);
     }
     return parts.join(' · ');
   }
@@ -1672,7 +1763,7 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
     return c || m || '';
   }
 
-  /** Items sorted by active-then-held, course, then status. */
+  /** Items sorted by active-then-cancelled, held status, course, then status. */
   getSortedItems(items: OrderItem[]): OrderItem[] {
     const order: Record<string, number> = {
       pending: 0,
@@ -1681,10 +1772,18 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
       delivered: 3,
       cancelled: 4,
     };
-    const notYetDelivered = [...items].filter(
-      (i) => !i.removed_by_customer && (i.status === 'pending' || i.status === 'preparing' || i.status === 'ready')
+    const visible = [...items].filter(
+      (i) =>
+        !i.removed_by_customer &&
+        (i.status === 'pending' ||
+          i.status === 'preparing' ||
+          i.status === 'ready' ||
+          i.status === 'cancelled'),
     );
-    return notYetDelivered.sort((a, b) => {
+    return visible.sort((a, b) => {
+      const aCanc = a.status === 'cancelled' ? 1 : 0;
+      const bCanc = b.status === 'cancelled' ? 1 : 0;
+      if (aCanc !== bCanc) return aCanc - bCanc;
       const aHeld = a.held ? 1 : 0;
       const bHeld = b.held ? 1 : 0;
       if (aHeld !== bHeld) return aHeld - bHeld;
@@ -1720,9 +1819,20 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) return '—';
     const diffMs = Date.now() - date.getTime();
-    if (diffMs < 60_000) return '< 1m ago';
-    if (diffMs < 3600_000) return `${Math.floor(diffMs / 60_000)}m ago`;
-    if (diffMs < 86400_000) return `${Math.floor(diffMs / 3600_000)}h ago`;
+    if (diffMs < 60_000) {
+      const tr = this.translate.instant('KITCHEN_DISPLAY.JUST_NOW');
+      return tr && tr !== 'KITCHEN_DISPLAY.JUST_NOW' ? tr : '< 1m ago';
+    }
+    if (diffMs < 3600_000) {
+      const count = Math.floor(diffMs / 60_000);
+      const tr = this.translate.instant('KITCHEN_DISPLAY.MINS_AGO', { count });
+      return tr && tr !== 'KITCHEN_DISPLAY.MINS_AGO' ? tr : `${count}m ago`;
+    }
+    if (diffMs < 86400_000) {
+      const count = Math.floor(diffMs / 3600_000);
+      const tr = this.translate.instant('KITCHEN_DISPLAY.HOURS_AGO', { count });
+      return tr && tr !== 'KITCHEN_DISPLAY.HOURS_AGO' ? tr : `${count}h ago`;
+    }
     return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   }
 
@@ -1759,9 +1869,25 @@ export class KitchenDisplayComponent implements OnInit, AfterViewInit, OnDestroy
 
   updateItemStatus(orderId: number, itemId: number, status: string): void {
     this.itemStatusDropdownOpen.set(null);
-    this.api.updateOrderItemStatus(orderId, itemId, status).subscribe({
+    const currentOrder = this.orders().find((o) => o.id === orderId);
+    const currentItem = currentOrder?.items?.find((i) => i.id === itemId);
+    const expectedCurrentStatus = currentItem?.status || undefined;
+
+    this.api.updateOrderItemStatus(orderId, itemId, status, undefined, expectedCurrentStatus).subscribe({
       next: () => this.loadOrders({ background: true }),
-      error: () => this.loadOrders({ background: true }),
+      error: (err) => {
+        if (err?.status === 409) {
+          const msg = this.translate.instant('KITCHEN_DISPLAY.CONFLICT_RELOADED');
+          this.conflictBanner.set(
+            msg && msg !== 'KITCHEN_DISPLAY.CONFLICT_RELOADED'
+              ? msg
+              : 'Another worker updated this item; reloaded latest state.',
+          );
+          if (this.conflictTimer) clearTimeout(this.conflictTimer);
+          this.conflictTimer = setTimeout(() => this.conflictBanner.set(''), 5000);
+        }
+        this.loadOrders({ background: true });
+      },
     });
   }
 }

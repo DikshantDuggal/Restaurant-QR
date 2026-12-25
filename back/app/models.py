@@ -1013,6 +1013,7 @@ class Product(TenantMixin, table=True):
     description: str | None = None
     image_filename: str | None = None  # Stored in uploads/{tenant_id}/products/
     ingredients: str | None = None  # Comma-separated list
+    allergens: str | None = Field(default=None, max_length=300)  # Allergy warnings shown on KDS/menu
     category: str | None = Field(
         default=None, index=True
     )  # Main category: "Starters", "Main Course", "Desserts", "Beverages", "Sides"
@@ -2078,6 +2079,7 @@ class ProductUpdate(SQLModel):
     price_cents: int | None = None
     cost_cents: int | None = None
     ingredients: str | None = None
+    allergens: str | None = None
     category: str | None = None
     subcategory: str | None = None
     tax_id: int | None = None  # Override default tax; null = use tenant default
@@ -2470,6 +2472,7 @@ class CourierOrderAction(SQLModel):
 class OrderItemStatusUpdate(SQLModel):
     status: OrderItemStatus
     user_id: int | None = None  # Optional: who made the change
+    expected_current_status: OrderItemStatus | None = None
 
 
 class OrderItemBatchStatusEntry(SQLModel):
@@ -2477,6 +2480,7 @@ class OrderItemBatchStatusEntry(SQLModel):
 
     item_id: int
     status: OrderItemStatus
+    expected_current_status: OrderItemStatus | None = None
 
 
 class OrderItemBatchStatusUpdate(SQLModel):

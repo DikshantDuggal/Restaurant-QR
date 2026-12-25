@@ -182,6 +182,7 @@ def create_product(
     product.stock_alert_level = int(getattr(product, "stock_alert_level", 0) or 0)
     product.skip_kitchen = bool(getattr(product, "skip_kitchen", False))
     product.course = normalize_course(getattr(product, "course", None))
+    product.allergens = (getattr(product, "allergens", None) or "").strip()[:300] or None
     session.add(product)
     session.commit()
     session.refresh(product)
@@ -260,6 +261,9 @@ def update_product(
         product.stock_alert_level = level
     if "skip_kitchen" in pu:
         product.skip_kitchen = bool(pu["skip_kitchen"])
+    if "allergens" in pu:
+        raw_al = pu["allergens"]
+        product.allergens = (str(raw_al).strip()[:300] or None) if raw_al is not None else None
     if "course" in pu and pu["course"] is not None:
         product.course = normalize_course(pu["course"])
     if "expected_prep_minutes" in pu:

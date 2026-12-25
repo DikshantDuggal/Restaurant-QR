@@ -1303,6 +1303,7 @@ export interface Product {
   tenant_id?: number;
   image_filename?: string;
   ingredients?: string;
+  allergens?: string | null;
   image_size_bytes?: number | null;
   image_size_formatted?: string | null;
   category?: string; // Main category: "Starters", "Main Course", "Desserts", "Beverages", "Sides"
@@ -2064,6 +2065,8 @@ export interface OrderItem {
   kitchen_station_route?: string | null;
   /** Ready-made line: hidden from kitchen/bar displays (#454) */
   skip_kitchen?: boolean;
+  /** Product allergen warning text for KDS/menu */
+  allergens?: string | null;
   /** Serving course 1-9 for KDS pacing (#511) */
   course?: number;
   /** Staged on KDS until fire (#511) */
@@ -2257,6 +2260,8 @@ export interface Order {
   guest_sessions?: OrderGuestSessionGroup[];
   /** Waiter marked urgent — guest waiting (kitchen/bar). */
   staff_urgent?: boolean;
+  /** Seated reservation allergy warning surfaced on KDS. */
+  table_allergies?: string | null;
   /** When set, joined tables label e.g. "T1 + T2" for staff context */
   table_group_label?: string | null;
   /** table | satisfecho_delivery | marketplace */
@@ -4337,17 +4342,27 @@ export class ApiService {
     return this.http.put(`${this.apiUrl}/orders/${orderId}/status`, { status });
   }
 
-  updateOrderItemStatus(orderId: number, itemId: number, status: string, userId?: number): Observable<any> {
-    return this.http.put(`${this.apiUrl}/orders/${orderId}/items/${itemId}/status`, {
+  updateOrderItemStatus(
+    orderId: number,
+    itemId: number,
+    status: string,
+    userId?: number,
+    expectedCurrentStatus?: string,
+  ): Observable<any> {
+    const body: Record<string, unknown> = {
       status,
-      user_id: userId
-    });
+      user_id: userId,
+    };
+    if (expectedCurrentStatus) {
+      body['expected_current_status'] = expectedCurrentStatus;
+    }
+    return this.http.put(`${this.apiUrl}/orders/${orderId}/items/${itemId}/status`, body);
   }
 
   /** Batch item status update (#586). */
   updateOrderItemsBatchStatus(
     orderId: number,
-    items: { item_id: number; status: string }[],
+    items: { item_id: number; status: string; expected_current_status?: string }[],
     userId?: number,
   ): Observable<any> {
     return this.http.put(`${this.apiUrl}/orders/${orderId}/items/batch-status`, {
