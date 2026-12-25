@@ -20,6 +20,42 @@ import { normalizeStaffHomeMode, type StaffHomeMode } from '../shared/staff-home
 // Interfaces
 export type UserRole = 'owner' | 'admin' | 'kitchen' | 'bartender' | 'waiter' | 'receptionist' | 'accountant' | 'courier' | 'provider' | 'platform_operator';
 
+export type GuestAssistanceCategory =
+  | 'call_waiter'
+  | 'water'
+  | 'assistance'
+  | 'bill'
+  | 'report_issue';
+
+export type GuestAssistanceStatus =
+  | 'NEW'
+  | 'ACKNOWLEDGED'
+  | 'IN_PROGRESS'
+  | 'RESOLVED'
+  | 'CANCELLED';
+
+export interface GuestAssistanceRequest {
+  id: number;
+  table_id: number;
+  table_name?: string | null;
+  floor_name?: string | null;
+  order_id?: number | null;
+  category: GuestAssistanceCategory;
+  status: GuestAssistanceStatus;
+  message?: string | null;
+  customer_name?: string | null;
+  assigned_waiter_id?: number | null;
+  assigned_waiter_name?: string | null;
+  created_at?: string | null;
+  acknowledged_at?: string | null;
+  in_progress_at?: string | null;
+  resolved_at?: string | null;
+  cancelled_at?: string | null;
+  updated_at?: string | null;
+  can_cancel?: boolean;
+  is_mine?: boolean;
+}
+
 /** Staff sidebar/dashboard/route modules (tenant owner toggles in Settings). */
 export type TenantUiModuleKey =
   | 'tables'
@@ -5157,6 +5193,104 @@ export class ApiService {
     return this.http.post(`${this.apiUrl}/menu/${tableToken}/call-waiter`, {
       message: message || null,
     });
+  }
+
+  createGuestAssistance(
+    tableToken: string,
+    body: {
+      category: GuestAssistanceCategory;
+      message?: string;
+      session_id?: string;
+      customer_name?: string;
+      order_id?: number;
+    },
+  ): Observable<{ request: GuestAssistanceRequest }> {
+    return this.http.post<{ request: GuestAssistanceRequest }>(
+      `${this.apiUrl}/menu/${tableToken}/assistance`,
+      body,
+    );
+  }
+
+  listGuestAssistance(
+    tableToken: string,
+    sessionId?: string,
+  ): Observable<{ requests: GuestAssistanceRequest[] }> {
+    let params = new HttpParams();
+    if (sessionId) {
+      params = params.set('session_id', sessionId);
+    }
+    return this.http.get<{ requests: GuestAssistanceRequest[] }>(
+      `${this.apiUrl}/menu/${tableToken}/assistance`,
+      { params },
+    );
+  }
+
+  cancelGuestAssistance(
+    tableToken: string,
+    requestId: number,
+    sessionId?: string,
+  ): Observable<{ request: GuestAssistanceRequest }> {
+    return this.http.post<{ request: GuestAssistanceRequest }>(
+      `${this.apiUrl}/menu/${tableToken}/assistance/${requestId}/cancel`,
+      { session_id: sessionId || null },
+    );
+  }
+
+  listStaffAssistanceRequests(params?: {
+    active_only?: boolean;
+    status?: GuestAssistanceStatus;
+    table_id?: number;
+  }): Observable<{ requests: GuestAssistanceRequest[] }> {
+    let httpParams = new HttpParams();
+    if (params?.active_only !== undefined) {
+      httpParams = httpParams.set('active_only', String(params.active_only));
+    }
+    if (params?.status) {
+      httpParams = httpParams.set('status', params.status);
+    }
+    if (params?.table_id !== undefined) {
+      httpParams = httpParams.set('table_id', String(params.table_id));
+    }
+    return this.http.get<{ requests: GuestAssistanceRequest[] }>(
+      `${this.apiUrl}/assistance-requests`,
+      { params: httpParams },
+    );
+  }
+
+  acknowledgeAssistanceRequest(
+    requestId: number,
+  ): Observable<{ request: GuestAssistanceRequest }> {
+    return this.http.post<{ request: GuestAssistanceRequest }>(
+      `${this.apiUrl}/assistance-requests/${requestId}/acknowledge`,
+      {},
+    );
+  }
+
+  startAssistanceRequest(
+    requestId: number,
+  ): Observable<{ request: GuestAssistanceRequest }> {
+    return this.http.post<{ request: GuestAssistanceRequest }>(
+      `${this.apiUrl}/assistance-requests/${requestId}/in-progress`,
+      {},
+    );
+  }
+
+  resolveAssistanceRequest(
+    requestId: number,
+  ): Observable<{ request: GuestAssistanceRequest }> {
+    return this.http.post<{ request: GuestAssistanceRequest }>(
+      `${this.apiUrl}/assistance-requests/${requestId}/resolve`,
+      {},
+    );
+  }
+
+  cancelAssistanceRequestStaff(
+    requestId: number,
+  ): Observable<{ request: GuestAssistanceRequest }> {
+    return this.http.post<{ request: GuestAssistanceRequest }>(
+      `${this.apiUrl}/assistance-requests/${requestId}/cancel`,
+      {},
+    );
   }
 
   private tenantStripeKey = signal<string | null>(null);

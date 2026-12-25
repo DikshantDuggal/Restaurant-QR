@@ -15,10 +15,10 @@ Status Legend:
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
 | Mobile-first QR menu + branding/logo/photos/desc/categories | `PARTIAL (EXISTING BASELINE)` | Preserve & polish loading/empty/error states | PARTIAL (EXISTING BASELINE) |
-| Search & dietary/availability filtering | `NOT STARTED` | Add instant search box, availability toggle filter | NOT STARTED |
+| Search & dietary/availability filtering | `COMPLETE & VERIFIED` | Instant search query, vegetarian/vegan/gluten-free pills, available-now toggle, clear-filters reset | COMPLETE & VERIFIED |
 | Customizations, add-ons, special instructions, qty, cart, taxes | `PARTIAL (EXISTING BASELINE)` | Preserve; add clear tax/discount & out-of-stock visibility | PARTIAL (EXISTING BASELINE) |
 | Order submission, live status, session-scoped history | `PARTIAL (EXISTING BASELINE)` | Fix paid-order cancel guard; add exponential WS reconnect + resync | PARTIAL (EXISTING BASELINE) |
-| Persisted Call Waiter / Guest Assistance lifecycle | `PARTIAL (EXISTING BASELINE)` | SQLModel + migration (`NEW -> ACKNOWLEDGED -> IN_PROGRESS -> RESOLVED / CANCELLED`), dedupe active same-category requests, guest status & cancel, dedicated QR CTA, waiter queue + sound | NOT STARTED |
+| Persisted Call Waiter / Guest Assistance lifecycle | `COMPLETE & VERIFIED` | SQLModel + migration (`NEW -> ACKNOWLEDGED -> IN_PROGRESS -> RESOLVED / CANCELLED`), dedupe active same-category requests (`409`), guest status & cancel, dedicated QR CTA & drawer; waiter UI queue integrates in Area C | COMPLETE & VERIFIED |
 
 ## Area B - Kitchen & Bar Operations
 | Requirement | Baseline State | Target Work | Status |

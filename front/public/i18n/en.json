@@ -42,7 +42,8 @@
     "POWERED_BY_SATISFECHO": "powered by satisfecho.de",
     "IMAGE_FILE_TOO_LARGE": "File must be smaller than {{maxMb}} MB.",
     "EMAIL": "Email",
-    "CONTINUE": "Continue"
+    "CONTINUE": "Continue",
+    "CLEAR": "Clear"
   },
   "API_ERRORS": {
     "TENANT_NOT_FOUND": "Restaurant not found.",
@@ -924,7 +925,31 @@
     "STOCK_ONLY_LEFT": "Only {{count}} left",
     "PRICE_INCL_TAX": "incl. tax",
     "PRICE_EXCL_TAX": "excl. tax",
-    "BACK_TO_BACKOFFICE": "Back to back-office"
+    "BACK_TO_BACKOFFICE": "Back to back-office",
+    "GREETING_TABLE": "Hi, {{name}}! · {{table}}",
+    "SEARCH_PLACEHOLDER": "Search dishes, drinks, or ingredients...",
+    "FILTER_AVAILABLE_ONLY": "Available now",
+    "CLEAR_FILTERS": "Clear filters",
+    "ASSISTANCE_TITLE": "Call Waiter & Table Service",
+    "ASSISTANCE_SUBTITLE": "Choose what you need and our team will be notified right away.",
+    "ASSIST_CAT_CALL_WAITER": "Call Waiter",
+    "ASSIST_CAT_WATER": "Request Water",
+    "ASSIST_CAT_ASSISTANCE": "Need Assistance",
+    "ASSIST_CAT_BILL": "Request Bill",
+    "ASSIST_CAT_REPORT_ISSUE": "Report an Issue",
+    "ASSISTANCE_MESSAGE_PLACEHOLDER": "Optional note (e.g., extra napkins, spicy level, table check)...",
+    "ASSISTANCE_SUBMIT": "Send Request",
+    "ASSISTANCE_SENT_OK": "Request sent to staff! Live updates will appear below.",
+    "ASSISTANCE_DUPLICATE": "You already have an active request of this type at your table.",
+    "ASSISTANCE_ERROR": "Could not send request. Please try again.",
+    "ASSISTANCE_CANCEL_ERROR": "Could not cancel request.",
+    "ASSISTANCE_DETAILS": "Details",
+    "ASSISTANCE_REQUESTS_HEADING": "Your Table Service Requests",
+    "ASSIST_STATUS_NEW": "Requested",
+    "ASSIST_STATUS_ACKNOWLEDGED": "Acknowledged",
+    "ASSIST_STATUS_IN_PROGRESS": "On the way",
+    "ASSIST_STATUS_RESOLVED": "Resolved",
+    "ASSIST_STATUS_CANCELLED": "Cancelled"
   },
   "PRODUCTS": {
     "TITLE": "Products",

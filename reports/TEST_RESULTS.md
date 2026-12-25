@@ -31,3 +31,14 @@
 | Fixed Empty-DB Invoice Email Suite | `docker exec pos-back python3 -m pytest /app/tests/test_customer_display_invoice_email.py -v --tb=short` | `pos-back` + PostgreSQL 18 | **PASS** | `3 passed in 28.41s` after adding clean-DB `Tenant`/`Table` fallback |
 | Angular Karma Unit Suite (`BUG-011`) | `npx ng test --watch=false --browsers=ChromeHeadless` (`jasmine-core@5.13.0`) | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 49 SUCCESS` (all 9 spec files ran cleanly) |
 | npm Exact Pin & Markdown Checks | `python scripts/check-npm-exact-pins.py` + `check-markdown-no-long-dashes.py` | Windows host | **PASS** | Exit 0 (`35` exact-pinned direct deps) |
+
+---
+
+## Phase 2 Verification Run (2026-12-25 - QR Search & Call Waiter)
+
+| Check / Suite | Command | Environment | Outcome | Observed Result |
+|---|---|---|---|---|
+| Phase 2 Schema Migration (`20261225100000`) | `docker exec pos-back python -m app.migrate` | `pos-back` + PostgreSQL 18 | **PASS** | `schema_version=20261225100000` (181 migrations applied) |
+| Guest Assistance API & Isolation Suite | `docker exec pos-back python3 -m pytest /app/tests/test_guest_assistance.py -v` | `pos-back` + PostgreSQL 18 | **PASS** | `2 passed in 21.22s` |
+| Angular Production-style CSR Build | `npx ng build --configuration development-no-ssr` | Host Windows (`D:\...\front`) | **PASS** | Clean build (`Output location: .../dist/front`) |
+| Angular Karma Unit Suite (incl. `MenuComponent`) | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 51 SUCCESS` |

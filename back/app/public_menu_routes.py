@@ -1856,7 +1856,19 @@ def request_payment(
         if waiter:
             effective_waiter_name = waiter.full_name or waiter.email
 
-    # Notify staff via WebSocket
+    from .assistance_routes import create_guest_assistance_internal, _serialize_assistance
+
+    _, _, _, floor_name, waiter_name = create_guest_assistance_internal(
+        session,
+        table=table,
+        category="bill",
+        message=f"[{payment_request.payment_method}] {payment_request.message or ''}".strip(),
+        order_id=order.id,
+    )
+    effective_waiter_id = table.assigned_waiter_id
+    effective_waiter_name = waiter_name
+
+    # Notify staff via WebSocket (legacy payment_requested + persisted bill assistance event)
     publish_order_update(table.tenant_id, {
         "type": "payment_requested",
         "order_id": order.id,
@@ -1876,7 +1888,11 @@ def request_payment(
 
 
 class CallWaiterRequest(_BaseModel):
+    category: str = "call_waiter"
     message: str | None = None  # Optional message/reason
+    session_id: str | None = None
+    customer_name: str | None = None
+    order_id: int | None = None
 
 
 @router.post("/menu/{table_token}/call-waiter")
@@ -1885,14 +1901,17 @@ class CallWaiterRequest(_BaseModel):
 )
 def call_waiter(
     request: Request,
+    response: Response,
     table_token: str,
     waiter_request: CallWaiterRequest,
     session: Session = Depends(get_session),
-) -> dict:
+) -> JSONResponse:
     """
-    Public endpoint - customer requests a waiter to come to the table.
-    Sends a real-time notification to staff via WebSocket.
+    Public endpoint - customer requests a waiter or assistance at the table.
+    Persists a GuestAssistanceRequest row and notifies staff via WebSocket.
     """
+    from .assistance_routes import _serialize_assistance, create_guest_assistance_internal
+
     table = session.exec(
         select(models.Table).where(models.Table.token == table_token)
     ).first()
@@ -1903,30 +1922,47 @@ def call_waiter(
     if not table.is_active:
         raise HTTPException(status_code=403, detail="Table is not active.")
 
-    # Resolve assigned waiter (table-level, then floor-level fallback)
-    effective_waiter_id = table.assigned_waiter_id
-    effective_waiter_name = None
-    if not effective_waiter_id and table.floor_id:
-        floor = session.get(models.Floor, table.floor_id)
-        if floor:
-            effective_waiter_id = floor.default_waiter_id
-    if effective_waiter_id:
-        waiter = session.get(models.User, effective_waiter_id)
-        if waiter:
-            effective_waiter_name = waiter.full_name or waiter.email
+    req, created, table_name, floor_name, waiter_name = create_guest_assistance_internal(
+        session,
+        table=table,
+        category=waiter_request.category,
+        message=waiter_request.message,
+        session_id=waiter_request.session_id,
+        customer_name=waiter_request.customer_name,
+        order_id=waiter_request.order_id,
+    )
+    serialized = _serialize_assistance(
+        req,
+        table_name=table_name,
+        floor_name=floor_name,
+        waiter_name=waiter_name,
+        guest_view=True,
+        viewer_session_id=waiter_request.session_id,
+    )
+    if not created:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "An active request of this category already exists for this table.",
+                "existing_request": serialized,
+            },
+        )
 
-    # Notify staff via WebSocket
+    # Emit legacy call_waiter payload as well for older listeners
     publish_order_update(table.tenant_id, {
         "type": "call_waiter",
+        "request_id": req.id,
         "table_name": table.name,
         "table_id": table.id,
+        "category": req.category,
         "message": waiter_request.message,
-        "assigned_waiter_id": effective_waiter_id,
-        "assigned_waiter_name": effective_waiter_name,
+        "assigned_waiter_id": req.assigned_waiter_id,
+        "assigned_waiter_name": waiter_name,
     }, table_id=table.id)
 
     return JSONResponse(content={
         "status": "waiter_called",
         "table_name": table.name,
+        "request": serialized,
     })
 

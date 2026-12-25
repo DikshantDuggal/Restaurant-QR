@@ -5,6 +5,8 @@ import { CommonModule, SlicePipe } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   ApiService,
+  GuestAssistanceCategory,
+  GuestAssistanceRequest,
   Product,
   ProductChoiceOption,
   ProductQuestion,
@@ -219,12 +221,41 @@ export class MenuComponent implements OnInit, OnDestroy {
   /** When set (from staff link), PIN is not required; sent with getMenu and submitOrder. */
   private staffAccess: string | null = null;
 
+  // Filters & Search
+  searchQuery = signal('');
+  dietaryFilter = signal<'all' | 'vegetarian' | 'vegan' | 'gluten_free'>('all');
+  onlyInStock = signal(false);
+
+  // Guest Assistance / Call Waiter
+  showAssistanceModal = signal(false);
+  assistanceCategory = signal<GuestAssistanceCategory>('call_waiter');
+  assistanceMessage = signal('');
+  assistanceSending = signal(false);
+  assistanceError = signal('');
+  assistanceNotice = signal('');
+  assistanceRequests = signal<GuestAssistanceRequest[]>([]);
+  cancellingAssistanceId = signal<number | null>(null);
+  activeAssistanceRequests = computed(() =>
+    this.assistanceRequests().filter(
+      (r) => r.status === 'NEW' || r.status === 'ACKNOWLEDGED' || r.status === 'IN_PROGRESS',
+    ),
+  );
+  activeAssistanceCount = computed(() => this.activeAssistanceRequests().length);
+  hasActiveMenuFilters = computed(
+    () =>
+      !!this.searchQuery().trim() ||
+      this.dietaryFilter() !== 'all' ||
+      this.onlyInStock() ||
+      this.selectedCategory() !== null ||
+      this.selectedSubcategory() !== null,
+  );
+
   // Computed
   tableGreeting = computed(() => {
     const name = this.customerName();
     const table = this.tableName();
     if (name) {
-      return `Hey, ${name}! · ${table}`;
+      return this.translate.instant('MENU.GREETING_TABLE', { name, table });
     }
     return table;
   });
@@ -374,6 +405,9 @@ export class MenuComponent implements OnInit, OnDestroy {
         this.tenantId = data.tenant_id;
 
         this.connectWebSocket();
+        if (!this.isStaffMenu()) {
+          this.loadAssistanceRequests();
+        }
 
         const categories = new Set<string>();
         productsWithSource.forEach((product: Product) => {
@@ -517,6 +551,9 @@ export class MenuComponent implements OnInit, OnDestroy {
       this.wsReconnectAttempt = 0;
       if (wasReconnect) {
         this.loadStoredOrders();
+        if (!this.isStaffMenu()) {
+          this.loadAssistanceRequests();
+        }
         if (this.sharedCartEnabled()) {
           this.loadSharedCart();
         }
@@ -525,6 +562,15 @@ export class MenuComponent implements OnInit, OnDestroy {
     this.ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        if (data.type === 'guest_assistance_created' || data.type === 'guest_assistance_updated') {
+          if (data.type === 'guest_assistance_updated') {
+            this.audio.playCustomerStatusChange();
+          }
+          if (!this.isStaffMenu()) {
+            this.loadAssistanceRequests();
+          }
+          return;
+        }
         if (data.type === 'table_closed') {
           // Staff has closed this table -- show the closed screen
           this.tableIsActive.set(false);
@@ -575,6 +621,9 @@ export class MenuComponent implements OnInit, OnDestroy {
       this.wsReconnectTimer = setTimeout(() => {
         this.wsReconnectTimer = null;
         this.connectWebSocket();
+        if (!this.isStaffMenu()) {
+          this.loadAssistanceRequests();
+        }
       }, delayMs);
     };
   }
@@ -717,12 +766,71 @@ export class MenuComponent implements OnInit, OnDestroy {
       }
     }
 
+    const q = this.searchQuery().trim().toLowerCase();
+    if (q) {
+      filtered = filtered.filter((p) => {
+        const hay = [
+          p.name,
+          p.description,
+          p.detailed_description,
+          p.ingredients,
+          p.category,
+          p.winery,
+          p.grape_variety,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    const diet = this.dietaryFilter();
+    if (diet === 'vegetarian') {
+      filtered = filtered.filter((p) => this.isVegetarian(p));
+    } else if (diet === 'vegan') {
+      filtered = filtered.filter((p) => this.isVegan(p));
+    } else if (diet === 'gluten_free') {
+      filtered = filtered.filter((p) => this.isGlutenFree(p));
+    }
+
+    if (this.onlyInStock()) {
+      filtered = filtered.filter(
+        (p) => !(p.stock_alert_enabled && (p.stock_qty ?? 0) <= 0),
+      );
+    }
+
     filtered = filtered.map(p => ({
       ...p,
       _source: p._source || 'unknown'
     }));
 
     this.filteredProducts.set(filtered);
+  }
+
+  onSearchQueryChange(value: string): void {
+    this.searchQuery.set(value);
+    this.applyFilter(this.selectedCategory(), this.selectedSubcategory());
+  }
+
+  setDietaryFilter(filter: 'all' | 'vegetarian' | 'vegan' | 'gluten_free'): void {
+    this.dietaryFilter.set(this.dietaryFilter() === filter ? 'all' : filter);
+    this.applyFilter(this.selectedCategory(), this.selectedSubcategory());
+  }
+
+  toggleInStockOnly(): void {
+    this.onlyInStock.set(!this.onlyInStock());
+    this.applyFilter(this.selectedCategory(), this.selectedSubcategory());
+  }
+
+  clearMenuFilters(): void {
+    this.searchQuery.set('');
+    this.dietaryFilter.set('all');
+    this.onlyInStock.set(false);
+    this.selectedCategory.set(null);
+    this.selectedSubcategory.set(null);
+    this.updateSubcategories(null);
+    this.applyFilter(null, null);
   }
 
   getSubcategoryLabel(subcategoryCode: string): string {
@@ -1548,16 +1656,9 @@ export class MenuComponent implements OnInit, OnDestroy {
   // ORDER MANAGEMENT
   // ============================================
   getStatusLabel(status: string): string {
-    const labels: Record<string, string> = {
-      pending: 'Pending',
-      preparing: 'Preparing',
-      ready: 'Ready',
-      partially_delivered: 'Partially Delivered',
-      paid: 'Paid',
-      completed: 'Done',
-      cancelled: 'Cancelled'
-    };
-    return labels[status] || status;
+    const key = `ORDER_STATUS.${status}`;
+    const translated = this.translate.instant(key);
+    return translated && translated !== key ? translated : status;
   }
 
   /**
@@ -1580,14 +1681,9 @@ export class MenuComponent implements OnInit, OnDestroy {
   }
 
   getItemStatusLabel(status: string): string {
-    const labels: Record<string, string> = {
-      pending: 'Pending',
-      preparing: 'Preparing',
-      ready: 'Ready',
-      delivered: 'Delivered',
-      cancelled: 'Cancelled'
-    };
-    return labels[status] || status;
+    const key = `ITEM_STATUS.${status}`;
+    const translated = this.translate.instant(key);
+    return translated && translated !== key ? translated : status;
   }
 
   getSortedOrderItems(items: CartItem[]): CartItem[] {
@@ -1921,8 +2017,104 @@ export class MenuComponent implements OnInit, OnDestroy {
   }
 
   selectCallWaiter() {
-    this.paymentMessageTarget.set('waiter');
-    this.paymentOptionsStep.set('message');
+    this.closePaymentOptions();
+    this.openAssistanceModal('call_waiter');
+  }
+
+  openAssistanceModal(category: GuestAssistanceCategory = 'call_waiter'): void {
+    this.assistanceCategory.set(category);
+    this.assistanceError.set('');
+    this.assistanceNotice.set('');
+    this.showAssistanceModal.set(true);
+    document.body.style.overflow = 'hidden';
+    this.loadAssistanceRequests();
+  }
+
+  closeAssistanceModal(): void {
+    this.showAssistanceModal.set(false);
+    this.assistanceMessage.set('');
+    this.assistanceError.set('');
+    document.body.style.overflow = '';
+  }
+
+  loadAssistanceRequests(): void {
+    if (!this.tableToken) return;
+    this.api.listGuestAssistance(this.tableToken, this.sessionId).subscribe({
+      next: (res) => {
+        this.assistanceRequests.set(res.requests || []);
+      },
+      error: () => {
+        /* non-blocking background refresh */
+      },
+    });
+  }
+
+  submitAssistanceRequest(): void {
+    if (!this.tableToken || this.assistanceSending()) return;
+    this.assistanceSending.set(true);
+    this.assistanceError.set('');
+    this.assistanceNotice.set('');
+    const activeOrderId = this.placedOrders()[0]?.id;
+    this.api
+      .createGuestAssistance(this.tableToken, {
+        category: this.assistanceCategory(),
+        message: this.assistanceMessage().trim() || undefined,
+        session_id: this.sessionId,
+        customer_name: this.customerName() || undefined,
+        order_id: activeOrderId,
+      })
+      .subscribe({
+        next: (res) => {
+          this.assistanceSending.set(false);
+          this.assistanceMessage.set('');
+          this.assistanceNotice.set(this.translate.instant('MENU.ASSISTANCE_SENT_OK'));
+          if (res?.request) {
+            this.assistanceRequests.update((prev) => [
+              res.request,
+              ...prev.filter((r) => r.id !== res.request.id),
+            ]);
+          } else {
+            this.loadAssistanceRequests();
+          }
+        },
+        error: (err) => {
+          this.assistanceSending.set(false);
+          if (err?.status === 409) {
+            this.assistanceError.set(this.translate.instant('MENU.ASSISTANCE_DUPLICATE'));
+            this.loadAssistanceRequests();
+          } else {
+            this.assistanceError.set(
+              err?.error?.detail || this.translate.instant('MENU.ASSISTANCE_ERROR'),
+            );
+          }
+        },
+      });
+  }
+
+  cancelAssistanceRequest(req: GuestAssistanceRequest): void {
+    if (!this.tableToken || this.cancellingAssistanceId() === req.id) return;
+    this.cancellingAssistanceId.set(req.id);
+    this.assistanceError.set('');
+    this.api.cancelGuestAssistance(this.tableToken, req.id, this.sessionId).subscribe({
+      next: () => {
+        this.cancellingAssistanceId.set(null);
+        this.loadAssistanceRequests();
+      },
+      error: (err) => {
+        this.cancellingAssistanceId.set(null);
+        this.assistanceError.set(
+          err?.error?.detail || this.translate.instant('MENU.ASSISTANCE_CANCEL_ERROR'),
+        );
+      },
+    });
+  }
+
+  assistanceCategoryLabel(cat: string): string {
+    return this.translate.instant(`MENU.ASSIST_CAT_${cat.toUpperCase()}`);
+  }
+
+  assistanceStatusLabel(st: string): string {
+    return this.translate.instant(`MENU.ASSIST_STATUS_${st.toUpperCase()}`);
   }
 
   /** Keep the unpaid table bill; shown only when Immediate payment is off. */

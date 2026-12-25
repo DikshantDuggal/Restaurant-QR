@@ -105,12 +105,28 @@
         @if (tenantDescription()) {
         <p class="restaurant-tagline">{{ tenantDescription() }}</p>
         }
-        <div class="table-pill">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            <polyline points="9,22 9,12 15,12 15,22" />
-          </svg>
-          <span>{{ tableGreeting() }}</span>
+        <div class="table-actions-row">
+          <div class="table-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              <polyline points="9,22 9,12 15,12 15,22" />
+            </svg>
+            <span>{{ tableGreeting() }}</span>
+          </div>
+          <button
+            type="button"
+            class="hero-call-waiter-btn"
+            (click)="openAssistanceModal('call_waiter')"
+            data-testid="open-assistance-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span>{{ 'PAYMENTS.CALL_WAITER' | translate }}</span>
+            @if (activeAssistanceCount() > 0) {
+            <span class="assistance-count-badge">{{ activeAssistanceCount() }}</span>
+            }
+          </button>
         </div>
         @if (tenantPhone() || tenantWhatsapp()) {
         <div class="restaurant-contact">
@@ -150,6 +166,41 @@
       }
     </div>
 
+    <!-- Search & Quick Dietary/Availability Filters -->
+    <div class="menu-search-filters">
+      <div class="menu-search-input-wrap">
+        <svg class="menu-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.35-4.35" />
+        </svg>
+        <input
+          type="search"
+          class="menu-search-input"
+          [ngModel]="searchQuery()"
+          (ngModelChange)="onSearchQueryChange($event)"
+          [placeholder]="'MENU.SEARCH_PLACEHOLDER' | translate"
+          [attr.aria-label]="'MENU.SEARCH_PLACEHOLDER' | translate"
+          data-testid="menu-search-input" />
+        @if (searchQuery()) {
+        <button type="button" class="menu-search-clear" (click)="onSearchQueryChange('')" [attr.aria-label]="'COMMON.CLEAR' | translate">×</button>
+        }
+      </div>
+      <div class="menu-quick-filters">
+        <button type="button" class="quick-filter-chip" [class.active]="dietaryFilter() === 'vegetarian'" (click)="setDietaryFilter('vegetarian')">
+          🥬 {{ 'MENU.VEGETARIAN' | translate }}
+        </button>
+        <button type="button" class="quick-filter-chip" [class.active]="dietaryFilter() === 'vegan'" (click)="setDietaryFilter('vegan')">
+          🌱 {{ 'MENU.VEGAN' | translate }}
+        </button>
+        <button type="button" class="quick-filter-chip" [class.active]="dietaryFilter() === 'gluten_free'" (click)="setDietaryFilter('gluten_free')">
+          🌾 {{ 'MENU.GLUTEN_FREE' | translate }}
+        </button>
+        <button type="button" class="quick-filter-chip" [class.active]="onlyInStock()" (click)="toggleInStockOnly()">
+          {{ 'MENU.FILTER_AVAILABLE_ONLY' | translate }}
+        </button>
+      </div>
+    </div>
+
     <!-- Subcategory pills -->
     @if (selectedCategory() && availableSubcategories().length > 0) {
     <div class="subcategory-scroll-container">
@@ -168,6 +219,41 @@
   </nav>
 
   <main class="menu-content">
+    @if (!isStaffMenu() && activeAssistanceRequests().length > 0) {
+    <section class="assistance-live-banner" data-testid="assistance-active-banner" aria-live="polite">
+      @for (req of activeAssistanceRequests(); track req.id) {
+      <div class="assistance-live-row">
+        <div class="assistance-live-info">
+          <span class="assistance-status-pill" [class]="'status-' + req.status.toLowerCase()">
+            {{ assistanceStatusLabel(req.status) }}
+          </span>
+          <strong class="assistance-cat-label">{{ assistanceCategoryLabel(req.category) }}</strong>
+          @if (req.assigned_waiter_name) {
+          <span class="assistance-waiter-meta">· {{ req.assigned_waiter_name }}</span>
+          }
+          @if (req.message) {
+          <span class="assistance-msg-preview">“{{ req.message }}”</span>
+          }
+        </div>
+        <div class="assistance-live-actions">
+          <button type="button" class="btn-link-sm" (click)="openAssistanceModal(req.category)">
+            {{ 'MENU.ASSISTANCE_DETAILS' | translate }}
+          </button>
+          @if (req.can_cancel) {
+          <button
+            type="button"
+            class="btn-cancel-assist-sm"
+            (click)="cancelAssistanceRequest(req)"
+            [disabled]="cancellingAssistanceId() === req.id"
+            data-testid="cancel-assistance-btn">
+            {{ 'COMMON.CANCEL' | translate }}
+          </button>
+          }
+        </div>
+      </div>
+      }
+    </section>
+    }
     <!-- Current order only when there is an active order (saves space when empty). -->
     <section class="customer-orders-section" aria-label="Your orders">
       @if (placedOrders().length > 0) {
@@ -499,6 +585,11 @@
           <path d="m21 21-4.35-4.35" />
         </svg>
         <p>{{ 'MENU.NO_PRODUCTS' | translate }}</p>
+        @if (hasActiveMenuFilters()) {
+        <button type="button" class="btn-secondary" (click)="clearMenuFilters()">
+          {{ 'MENU.CLEAR_FILTERS' | translate }}
+        </button>
+        }
       </div>
       }
     </section>
@@ -1190,6 +1281,116 @@
           <button class="btn-primary full-width" (click)="finishPayment()">{{ 'MENU.DONE' | translate }}</button>
           }
         </div>
+      </div>
+    </div>
+  </div>
+  }
+
+  <!-- Persisted Guest Assistance / Call Waiter Drawer -->
+  @if (showAssistanceModal()) {
+  <div class="modal-overlay" (click)="closeAssistanceModal()" data-testid="assistance-modal">
+    <div class="modal-sheet assistance-modal" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+      <div class="modal-handle">
+        <span class="handle-bar"></span>
+      </div>
+      <div class="modal-content">
+        <div class="modal-header-row">
+          <h3 class="modal-title">{{ 'MENU.ASSISTANCE_TITLE' | translate }}</h3>
+          <button type="button" class="close-btn" (click)="closeAssistanceModal()">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <p class="modal-subtitle">{{ 'MENU.ASSISTANCE_SUBTITLE' | translate }}</p>
+
+        <div class="assistance-category-grid">
+          <button type="button" class="assist-cat-btn" [class.active]="assistanceCategory() === 'call_waiter'" (click)="assistanceCategory.set('call_waiter')">
+            <span>🔔</span>
+            <span>{{ 'MENU.ASSIST_CAT_CALL_WAITER' | translate }}</span>
+          </button>
+          <button type="button" class="assist-cat-btn" [class.active]="assistanceCategory() === 'water'" (click)="assistanceCategory.set('water')">
+            <span>💧</span>
+            <span>{{ 'MENU.ASSIST_CAT_WATER' | translate }}</span>
+          </button>
+          <button type="button" class="assist-cat-btn" [class.active]="assistanceCategory() === 'assistance'" (click)="assistanceCategory.set('assistance')">
+            <span>🙋</span>
+            <span>{{ 'MENU.ASSIST_CAT_ASSISTANCE' | translate }}</span>
+          </button>
+          <button type="button" class="assist-cat-btn" [class.active]="assistanceCategory() === 'bill'" (click)="assistanceCategory.set('bill')">
+            <span>🧾</span>
+            <span>{{ 'MENU.ASSIST_CAT_BILL' | translate }}</span>
+          </button>
+          <button type="button" class="assist-cat-btn" [class.active]="assistanceCategory() === 'report_issue'" (click)="assistanceCategory.set('report_issue')">
+            <span>⚠️</span>
+            <span>{{ 'MENU.ASSIST_CAT_REPORT_ISSUE' | translate }}</span>
+          </button>
+        </div>
+
+        <textarea
+          class="payment-message-input"
+          [ngModel]="assistanceMessage()"
+          (ngModelChange)="assistanceMessage.set($event)"
+          [placeholder]="'MENU.ASSISTANCE_MESSAGE_PLACEHOLDER' | translate"
+          rows="2"
+          maxlength="500"
+          data-testid="assistance-message-input"
+        ></textarea>
+
+        @if (assistanceError()) {
+        <div class="card-error" role="alert">{{ assistanceError() }}</div>
+        }
+        @if (assistanceNotice()) {
+        <div class="payment-success">{{ assistanceNotice() }}</div>
+        }
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" (click)="closeAssistanceModal()">{{ 'COMMON.CLOSE' | translate }}</button>
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="submitAssistanceRequest()"
+            [disabled]="assistanceSending()"
+            data-testid="assistance-submit-btn">
+            @if (assistanceSending()) {
+            <span class="spinner-small"></span>
+            }
+            {{ 'MENU.ASSISTANCE_SUBMIT' | translate }}
+          </button>
+        </div>
+
+        @if (assistanceRequests().length > 0) {
+        <div class="assistance-history-list">
+          <h4 class="assistance-history-heading">{{ 'MENU.ASSISTANCE_REQUESTS_HEADING' | translate }}</h4>
+          @for (req of assistanceRequests(); track req.id) {
+          <div class="assistance-history-item">
+            <div class="assistance-history-top">
+              <strong>{{ assistanceCategoryLabel(req.category) }}</strong>
+              <span class="assistance-status-pill" [class]="'status-' + req.status.toLowerCase()">
+                {{ assistanceStatusLabel(req.status) }}
+              </span>
+            </div>
+            @if (req.message) {
+            <p class="assistance-history-msg">{{ req.message }}</p>
+            }
+            <div class="assistance-history-meta">
+              @if (req.assigned_waiter_name) {
+              <span>{{ req.assigned_waiter_name }}</span>
+              }
+              @if (req.can_cancel) {
+              <button
+                type="button"
+                class="btn-cancel-assist-sm"
+                (click)="cancelAssistanceRequest(req)"
+                [disabled]="cancellingAssistanceId() === req.id">
+                {{ 'COMMON.CANCEL' | translate }}
+              </button>
+              }
+            </div>
+          </div>
+          }
+        </div>
+        }
       </div>
     </div>
   </div>

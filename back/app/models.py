@@ -3766,3 +3766,55 @@ class TenantMcpKeyRotate(SQLModel):
     """Optional body when rotating (new name kept if omitted)."""
 
     name: str | None = Field(default=None, max_length=120)
+
+
+# ============ GUEST ASSISTANCE REQUESTS (Call Waiter / Service Requests) ============
+
+GUEST_ASSISTANCE_CATEGORIES = frozenset(
+    {"call_waiter", "water", "assistance", "bill", "report_issue"}
+)
+GUEST_ASSISTANCE_ACTIVE_STATUSES = frozenset({"NEW", "ACKNOWLEDGED", "IN_PROGRESS"})
+GUEST_ASSISTANCE_ALL_STATUSES = frozenset(
+    {"NEW", "ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "CANCELLED"}
+)
+
+
+class GuestAssistanceRequest(TenantMixin, table=True):
+    """Persisted guest table service request (Call Waiter, Water, Bill, Issue)."""
+
+    __tablename__ = "guest_assistance_request"
+
+    id: int | None = Field(default=None, primary_key=True)
+    table_id: int = Field(foreign_key="table.id", index=True)
+    order_id: int | None = Field(default=None, foreign_key="order.id", index=True)
+    session_id: str | None = Field(default=None, max_length=128, index=True)
+    category: str = Field(default="call_waiter", max_length=32)
+    status: str = Field(default="NEW", max_length=24, index=True)
+    message: str | None = Field(default=None, max_length=500)
+    customer_name: str | None = Field(default=None, max_length=120)
+    assigned_waiter_id: int | None = Field(
+        default=None, foreign_key="user.id", index=True
+    )
+    acknowledged_by_user_id: int | None = Field(default=None, foreign_key="user.id")
+    resolved_by_user_id: int | None = Field(default=None, foreign_key="user.id")
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    acknowledged_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    in_progress_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    resolved_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    cancelled_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
