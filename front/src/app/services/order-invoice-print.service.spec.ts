@@ -36,7 +36,7 @@ describe('OrderInvoicePrintService', () => {
         OrderInvoicePrintService,
         {
           provide: TranslateService,
-          useValue: { instant: (key: string) => key },
+          useValue: { instant: (key: string) => key, currentLang: () => 'en' },
         },
         {
           provide: ApiService,

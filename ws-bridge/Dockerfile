@@ -10,7 +10,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py secret_key.py .
+COPY main.py secret_key.py test_secret_key.py test_ws_auth.py .
 
 EXPOSE 8021
 # Standalone FastAPI app in this folder (not backend `app.main`)

@@ -5090,6 +5090,71 @@ def validate_table_token(
     }
 
 
+ALLOWED_TENANT_WS_ROLES = frozenset(
+    {
+        models.UserRole.owner,
+        models.UserRole.admin,
+        models.UserRole.kitchen,
+        models.UserRole.bartender,
+        models.UserRole.waiter,
+        models.UserRole.receptionist,
+        models.UserRole.accountant,
+    }
+)
+
+
+def _ws_bridge_internal_signature(secret_key: str) -> str:
+    return hmac.new(
+        secret_key.encode("utf-8"),
+        b"ws-bridge-internal-validate",
+        hashlib.sha256,
+    ).hexdigest()
+
+
+@app.post("/internal/validate-ws-token")
+def validate_ws_token(
+    request: Request,
+    tenant_id: int | None = None,
+    session: Session = Depends(get_session),
+) -> dict:
+    """Internal endpoint for ws-bridge to validate live token_version and staff role."""
+    from jose import JWTError, jwt as jose_jwt
+
+    bridge_sig = request.headers.get("x-ws-bridge-auth", "")
+    expected_sig = _ws_bridge_internal_signature(settings.secret_key)
+    if not bridge_sig or not hmac.compare_digest(bridge_sig, expected_sig):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+    token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+
+    try:
+        payload = jose_jwt.decode(
+            token, settings.secret_key, algorithms=[settings.algorithm]
+        )
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid authentication token")
+
+    user = security._user_from_payload(session, payload)
+    if user is None or user.tenant_id is None:
+        raise HTTPException(status_code=401, detail="Invalid or revoked token")
+    if tenant_id is not None and user.tenant_id != tenant_id:
+        raise HTTPException(status_code=403, detail="Tenant ID mismatch")
+    if user.role not in ALLOWED_TENANT_WS_ROLES:
+        raise HTTPException(status_code=403, detail="Role not authorized for tenant WebSocket")
+
+    return {
+        "valid": True,
+        "tenant_id": user.tenant_id,
+        "role": user.role.value,
+        "token_version": user.token_version,
+    }
+
+
 # ============ ORDERS (Protected) ============
 
 
@@ -8695,6 +8760,28 @@ def remove_order_item_staff(
 
 # ============ ORDER MODIFICATION (Public - Customer) ============
 
+def _assert_public_order_mutable(session: Session, order: models.Order | None) -> models.Order:
+    """Reject public guest mutations against missing, deleted, cancelled, paid, or partially paid orders."""
+    if not order or order.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status == models.OrderStatus.cancelled:
+        raise HTTPException(status_code=400, detail="Cannot modify a cancelled order")
+    if order.paid_at is not None or order.status in (
+        models.OrderStatus.paid,
+        models.OrderStatus.completed,
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot modify a paid or completed order",
+        )
+    if order.id is not None and order_pay_svc.amount_paid_cents(session, order.id) > 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot modify an order with recorded payments",
+        )
+    return order
+
+
 @app.delete("/menu/{table_token}/order/{order_id}/items/{item_id}")
 @limiter.limit(
     f"{getattr(settings, 'rate_limit_public_menu_per_minute', 30)}/minute"
@@ -8720,8 +8807,7 @@ def remove_order_item(
         )
     ).first()
     
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
+    order = _assert_public_order_mutable(session, order)
     
     # Security: Validate that order belongs to this session
     # If order has a session_id, request must provide matching session_id
@@ -8812,8 +8898,7 @@ def update_order_item_quantity(
         )
     ).first()
     
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
+    order = _assert_public_order_mutable(session, order)
     
     # Security: Validate that order belongs to this session
     # If order has a session_id, request must provide matching session_id
@@ -8905,8 +8990,7 @@ def cancel_order(
         )
     ).first()
     
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
+    order = _assert_public_order_mutable(session, order)
     
     # Security: Validate that order belongs to this session
     # If order has a session_id, request must provide matching session_id
@@ -9250,12 +9334,19 @@ def create_revolut_order(
         public_order_token=public_order_token,
     )
 
-    items = session.exec(
-        select(models.OrderItem).where(models.OrderItem.order_id == order_id)
-    ).all()
-    total_cents = _guest_order_payable_total_cents(session, order)
+    if order.paid_at or order.status == models.OrderStatus.paid:
+        raise HTTPException(status_code=400, detail="Order is already paid")
+    if order.status == models.OrderStatus.cancelled:
+        raise HTTPException(status_code=400, detail="Cannot pay a cancelled order")
+
+    recon = order_pay_svc.reconciliation_dict(session, order)
+    due_cents = int(recon.get("amount_due_cents") or 0)
+    paid_cents = int(recon.get("amount_paid_cents") or 0)
+    total_cents = int(recon.get("amount_remaining_cents") or 0)
+    if due_cents <= 0 and paid_cents <= 0:
+        total_cents = _guest_order_payable_total_cents(session, order)
     if total_cents <= 0:
-        raise HTTPException(status_code=400, detail="Order has no items")
+        raise HTTPException(status_code=400, detail="Order has no remaining balance")
 
     tenant = session.exec(
         select(models.Tenant).where(models.Tenant.id == order.tenant_id)

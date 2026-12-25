@@ -1,0 +1,82 @@
+# Satisfecho POS - Feature Implementation Status
+
+Last updated: 2026-12-25 (Baseline Inspection Complete)
+
+Status Legend:
+- `NOT STARTED`
+- `PARTIAL (EXISTING BASELINE)`
+- `IN PROGRESS`
+- `IMPLEMENTED (PENDING TEST)`
+- `COMPLETE & VERIFIED`
+
+---
+
+## Area A - Customer QR Experience & Call Waiter
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Mobile-first QR menu + branding/logo/photos/desc/categories | `PARTIAL (EXISTING BASELINE)` | Preserve & polish loading/empty/error states | PARTIAL (EXISTING BASELINE) |
+| Search & dietary/availability filtering | `NOT STARTED` | Add instant search box, availability toggle filter | NOT STARTED |
+| Customizations, add-ons, special instructions, qty, cart, taxes | `PARTIAL (EXISTING BASELINE)` | Preserve; add clear tax/discount & out-of-stock visibility | PARTIAL (EXISTING BASELINE) |
+| Order submission, live status, session-scoped history | `PARTIAL (EXISTING BASELINE)` | Fix paid-order cancel guard; add exponential WS reconnect + resync | PARTIAL (EXISTING BASELINE) |
+| Persisted Call Waiter / Guest Assistance lifecycle | `PARTIAL (EXISTING BASELINE)` | SQLModel + migration (`NEW -> ACKNOWLEDGED -> IN_PROGRESS -> RESOLVED / CANCELLED`), dedupe active same-category requests, guest status & cancel, dedicated QR CTA, waiter queue + sound | NOT STARTED |
+
+## Area B - Kitchen & Bar Operations
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Separate kitchen/bar queues & station routing | `PARTIAL (EXISTING BASELINE)` | Fix default non-station `VIEW_CATEGORY` bug dropping Starters/Desserts/Sides | PARTIAL (EXISTING BASELINE) |
+| Prep timers, SLA indicators, priority, ready pickup notices | `WORKING (UNIT TESTED)` | Preserve (`test_kitchen_sla.py` + `test_kitchen_stations.py` pass) | PARTIAL (EXISTING BASELINE) |
+| Allergy warnings on KDS tickets & product allergy tags | `NOT STARTED` | Propagate product/reservation allergy tags cleanly to KDS | NOT STARTED |
+| Cancelled-item visibility on KDS | `NOT STARTED` | Show cancelled/voided items badge cleanly for kitchen awareness | NOT STARTED |
+| Concurrent item status update protection | `NOT STARTED` | Optimistic version / expected status guard (`409 Conflict`) + concurrent tests | NOT STARTED |
+
+## Area C - Waiter & Floor Management
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Waiter floor, floor canvas, join groups, combine orders, split bills | `PARTIAL (EXISTING BASELINE)` | Preserve existing workflows | PARTIAL (EXISTING BASELINE) |
+| Real-time `orderUpdates$` + Guest Assistance queue on `/waiter` | `NOT STARTED` | Subscribe `WaiterFloorComponent` to `orderUpdates$` + live assistance requests | NOT STARTED |
+| Table transfers (`POST /orders/{id}/transfer-table` + UI) | `NOT STARTED` | Safe atomic table transfer (frees old table or preserves group integrity) + UI dialog | NOT STARTED |
+| Waiter RBAC strict isolation & notification sound toggles | `PARTIAL (EXISTING BASELINE)` | Verify RBAC bounds (`Waiter` cannot access admin/settings routes) & user sound control | PARTIAL (EXISTING BASELINE) |
+
+## Area D - Inventory & Recipe Management
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Product stock & low-stock alerts | `PARTIAL (EXISTING BASELINE)` | Preserve & ensure low-stock dashboard visibility | PARTIAL (EXISTING BASELINE) |
+| Warehouses, suppliers, POs, transfers, units, batches | `PARTIAL (EXISTING BASELINE)` | Unit conversion verified; warehouse stock sync needs fixing on order deduct | PARTIAL (EXISTING BASELINE) |
+| Enable `inventory_tracking_enabled` + negative stock guard | `BROKEN` | Restore `inventory_tracking_enabled` column + migration + Settings UI toggle + `allow_negative_stock` check | NOT STARTED |
+| Transaction-safe recipe deduction, idempotency, cancellations/refunds | `BROKEN` | Item-level idempotency ledger, `FOR UPDATE` locking, default-warehouse sync, wastage tracking, cancel/refund reversal | NOT STARTED |
+| Recipe Management UI (link products -> ingredients/qty/units) | `NOT STARTED` | Build Angular Recipe & Food Cost editor + wire `InventoryService` recipe endpoints | NOT STARTED |
+
+## Area E - Reports & Analytics
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Daily sales, category/product/table/waiter, payment methods, CSV/XLSX | `PARTIAL (EXISTING BASELINE)` | Fix UTC bug (`tenant.timezone` conversion) & eliminate N+1 DB queries | PARTIAL (EXISTING BASELINE) |
+| Weekly/monthly trends, AOV, least-selling, peak hours | `NOT STARTED` | Add/extend endpoints & UI cards/tables | NOT STARTED |
+| Discounts, taxes, refunds, inventory consumption & waste reports + CSV | `NOT STARTED` | Implement strict server-side accounting formulas, UI tabs, CSV export | NOT STARTED |
+
+## Area F - Payments
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Stripe (Card/Crypto), Revolut, split bills, webhook signature checks | `PARTIAL (EXISTING BASELINE)` | Fix `create_revolut_order` remaining balance + paid check; add webhook duplicate/idempotency tests | PARTIAL (EXISTING BASELINE) |
+| Optional India Payment Providers & Manual UPI QR | `NOT STARTED` | Configurable Razorpay/UPI gateway architecture + honest Manual UPI QR (staff confirm required, never fake auto-confirm) + Cash/Card | NOT STARTED |
+
+## Area G - Language & Localization
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| `ar.json` parity fix (31 missing keys) | `BROKEN` | Restore 100% leaf parity with `en.json` | NOT STARTED |
+| Complete Hindi (`hi`) translations | `PARTIAL (EXISTING BASELINE)` | Translate 1,081 English fallback leaves & `messages.py` entries | NOT STARTED |
+| Add Punjabi (`pa`) across frontend & backend | `NOT STARTED` | Add `pa.json`, `language_service.py`, `intl-locale.ts`, `messages.py`, report/schedule exports, picker UI | NOT STARTED |
+| Eliminate hardcoded English UI strings | `PARTIAL (EXISTING BASELINE)` | Localize `menu`, `settings`, `kitchen-display`, currency/tax/timezone displays | NOT STARTED |
+
+## Area H - Security & Multi-Tenancy
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Fix SEC-001 to SEC-004 (XSS in templates, WS auth/roles, paid public order guard) | `NOT STARTED` | Implement defenses & automated security tests | NOT STARTED |
+| Cross-tenant isolation regression suite (incl. Waiter calls, transfers, inventory) | `PARTIALLY WORKING` | Run full existing security tests after DB fix + add comprehensive isolation tests | NOT STARTED |
+
+## Area I & J - UX Polish, Backup/Recovery & Deployment
+| Requirement | Baseline State | Target Work | Status |
+|---|---|---|---|
+| Virgin DB boot fix & CRLF `.gitattributes` fix | `BROKEN` | Ensure clean `docker compose up -d --build` on empty volume + Windows hosts | NOT STARTED |
+| Karma test runner fix (`zone.js` / `jasmine-core`) | `BROKEN` | Fix `ng test` baseline execution & run all specs | NOT STARTED |
+| UI/UX consistency, loading/empty/error states, mobile & tablet ergonomics | `PARTIAL (EXISTING BASELINE)` | Improve key restaurant flows incrementally | NOT STARTED |
+| Backup, restore, and verification scripts + deployment runbooks | `NOT STARTED` | Create `scripts/backup-db.sh`, `scripts/restore-db.sh`, `scripts/verify-backup.sh` + verify against running `pos-postgres` | NOT STARTED |

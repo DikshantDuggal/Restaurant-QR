@@ -198,6 +198,12 @@ export class WaiterFloorViewPreferenceService {
           stripCollapsed: legacyStrip ?? defaults.stripCollapsed,
         };
         this.writePanels(tenantId, userId, migrated);
+        try {
+          localStorage.removeItem(LEGACY_RESERVATIONS_COLLAPSED);
+          localStorage.removeItem(LEGACY_STRIP_COLLAPSED);
+        } catch {
+          /* ignore */
+        }
         return migrated;
       }
     } catch {

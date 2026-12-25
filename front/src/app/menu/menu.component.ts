@@ -212,6 +212,9 @@ export class MenuComponent implements OnInit, OnDestroy {
   private tableToken = '';
   private tenantId = 0;
   private ws: WebSocket | null = null;
+  private wsReconnectAttempt = 0;
+  private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsIntentionalClose = false;
   private sessionId = '';
   /** When set (from staff link), PIN is not required; sent with getMenu and submitOrder. */
   private staffAccess: string | null = null;
@@ -267,7 +270,12 @@ export class MenuComponent implements OnInit, OnDestroy {
   });
 
   ngOnDestroy() {
-    this.ws?.close();
+    this.wsIntentionalClose = true;
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    this.ws?.close(1000, 'Component destroyed');
     for (const t of this.notesSyncTimers.values()) {
       clearTimeout(t);
     }
@@ -498,7 +506,22 @@ export class MenuComponent implements OnInit, OnDestroy {
     // environment.wsUrl already includes /ws, so we just append the path
     // If environment.wsUrl is absolute (e.g. ws://host:port/ws), it works
     // If it was relative, we fixed it above
+    this.wsIntentionalClose = false;
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
     this.ws = new WebSocket(`${wsUrl}/table/${this.tableToken}`);
+    this.ws.onopen = () => {
+      const wasReconnect = this.wsReconnectAttempt > 0;
+      this.wsReconnectAttempt = 0;
+      if (wasReconnect) {
+        this.loadStoredOrders();
+        if (this.sharedCartEnabled()) {
+          this.loadSharedCart();
+        }
+      }
+    };
     this.ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
@@ -537,9 +560,22 @@ export class MenuComponent implements OnInit, OnDestroy {
         }
       } catch { }
     };
-    this.ws.onclose = () => {
+    this.ws.onclose = (event) => {
       this.ws = null;
-      setTimeout(() => this.connectWebSocket(), 5000);
+      if (this.wsIntentionalClose || event.code === 1000 || event.code === 1008) {
+        return;
+      }
+      const delayMs =
+        Math.min(30000, 1000 * Math.pow(2, this.wsReconnectAttempt)) +
+        Math.floor(Math.random() * 500);
+      this.wsReconnectAttempt = Math.min(this.wsReconnectAttempt + 1, 6);
+      if (this.wsReconnectTimer) {
+        clearTimeout(this.wsReconnectTimer);
+      }
+      this.wsReconnectTimer = setTimeout(() => {
+        this.wsReconnectTimer = null;
+        this.connectWebSocket();
+      }, delayMs);
     };
   }
 

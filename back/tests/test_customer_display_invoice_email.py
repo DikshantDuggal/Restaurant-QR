@@ -38,7 +38,11 @@ class TestCustomerDisplayInvoiceEmail(PgClientTestCase):
 
     def _take_away_table(self):
         tenant = self.session.exec(select(models.Tenant).order_by(models.Tenant.id)).first()
-        self.assertIsNotNone(tenant)
+        if tenant is None:
+            tenant = models.Tenant(name=f"Display Demo {uuid.uuid4().hex[:6]}")
+            self.session.add(tenant)
+            self.session.commit()
+            self.session.refresh(tenant)
         tables = self.session.exec(
             select(models.Table).where(models.Table.tenant_id == tenant.id)
         ).all()
@@ -46,7 +50,16 @@ class TestCustomerDisplayInvoiceEmail(PgClientTestCase):
             name = (t.name or "").strip().lower()
             if name in ("take away", "home ordering", "takeaway", "take-away"):
                 return t, tenant
-        self.assertTrue(tables, "expected at least one table")
+        if not tables:
+            table = models.Table(
+                tenant_id=tenant.id,
+                name="Take Away",
+                token=f"tok_{uuid.uuid4().hex[:12]}",
+            )
+            self.session.add(table)
+            self.session.commit()
+            self.session.refresh(table)
+            return table, tenant
         return tables[0], tenant
 
     def _make_active_order(self):

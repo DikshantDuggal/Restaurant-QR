@@ -909,6 +909,20 @@ def get_ws_token(
     current_user: Annotated[models.User, Depends(security.get_current_user)],
 ) -> dict:
     """Return the current access token for WebSocket auth (query param). Cookie may not be sent on WS upgrade from some origins."""
+    allowed_roles = {
+        models.UserRole.owner,
+        models.UserRole.admin,
+        models.UserRole.kitchen,
+        models.UserRole.bartender,
+        models.UserRole.waiter,
+        models.UserRole.receptionist,
+        models.UserRole.accountant,
+    }
+    if current_user.tenant_id is None or current_user.role not in allowed_roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenant restaurant staff only",
+        )
     token = request.cookies.get("access_token")
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No access token")

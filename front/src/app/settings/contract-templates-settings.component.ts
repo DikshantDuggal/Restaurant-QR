@@ -430,7 +430,7 @@ export class ContractTemplatesSettingsComponent implements OnInit {
       contract_version: '1',
       contract_status: 'draft',
     };
-    let html = body;
+    let html = this.sanitizePreviewHtml(body);
     for (const [k, v] of Object.entries(sample)) {
       html = html.split('{{' + k + '}}').join(this.escapeHtml(v));
     }
@@ -443,6 +443,61 @@ export class ContractTemplatesSettingsComponent implements OnInit {
       w.document.open();
       w.document.write(doc);
       w.document.close();
+    }
+  }
+
+  private sanitizePreviewHtml(raw: string): string {
+    if (!raw) return '';
+    try {
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(raw, 'text/html');
+      const dropTags = new Set([
+        'script',
+        'style',
+        'iframe',
+        'frame',
+        'frameset',
+        'object',
+        'embed',
+        'applet',
+        'svg',
+        'math',
+        'form',
+        'input',
+        'button',
+        'textarea',
+        'select',
+        'meta',
+        'link',
+        'base',
+        'noscript',
+        'template',
+      ]);
+      parsed.body.querySelectorAll('*').forEach((el) => {
+        const tag = el.tagName.toLowerCase();
+        if (dropTags.has(tag)) {
+          el.remove();
+          return;
+        }
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          const val = (attr.value || '').trim().replace(/[\x00-\x20]+/g, '').toLowerCase();
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if ((name === 'href' || name === 'src') && (val.startsWith('javascript:') || val.startsWith('vbscript:') || (val.startsWith('data:') && !(name === 'src' && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(attr.value.trim()))))) {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === 'style' && /(url\s*\(|expression\s*\(|javascript:|vbscript:|@import|-moz-binding|behavior\s*:)/i.test(attr.value || '')) {
+            el.removeAttribute(attr.name);
+          }
+        }
+      });
+      return parsed.body.innerHTML;
+    } catch {
+      return this.escapeHtml(raw);
     }
   }
 

@@ -15,6 +15,7 @@ from sqlmodel import Session, col, select
 
 from . import models
 from .db import get_session
+from .html_sanitize import sanitize_contract_template_html
 from .permissions import Permission, has_permission, require_permission
 from .rate_limits import admin_user_limit
 from .staff_contract_template_merge import (
@@ -259,13 +260,19 @@ def print_staff_contract_html(
             )
         ).first()
         if tpl:
-            inner = merge_placeholders(tpl.body, values)
+            inner = merge_placeholders(sanitize_contract_template_html(tpl.body), values)
         else:
             inner = fallback_contract_html(values)
     else:
         inner = fallback_contract_html(values)
 
-    return HTMLResponse(content=wrap_print_html(inner, values))
+    return HTMLResponse(
+        content=wrap_print_html(inner, values),
+        headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.patch("/{contract_id}", response_model=models.StaffContractRead)

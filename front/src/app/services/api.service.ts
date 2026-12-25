@@ -2876,7 +2876,11 @@ export class ApiService {
 
   private orderUpdates = new Subject<any>();
   private reservationUpdates = new Subject<any>();
+  private wsReconnected = new Subject<void>();
   private ws: WebSocket | null = null;
+  private wsReconnectAttempt = 0;
+  private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsIntentionalClose = false;
   /**
    * Sticky latch after WS close 1008 (auth / SECRET_KEY mismatch). Prevents every
    * staff page that calls connectWebSocket() from re-opening and spamming the console (#532).
@@ -2887,6 +2891,7 @@ export class ApiService {
   user$ = this.userSubject.asObservable();
   orderUpdates$ = this.orderUpdates.asObservable();
   reservationUpdates$ = this.reservationUpdates.asObservable();
+  wsReconnected$ = this.wsReconnected.asObservable();
 
   constructor() {
     // Skip auth HTTP during prerender/SSR so marketing builds do not hang without an API (#502).
@@ -6088,10 +6093,15 @@ export class ApiService {
     });
   }
 
-  // WebSocket for real-time updates (restaurant owners only)
+  // WebSocket for real-time updates (restaurant staff only)
   connectWebSocket(): void {
     const user = this.getCurrentUser();
     if (!user || this.ws || this.wsAuthFailed) return;
+    this.wsIntentionalClose = false;
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
 
     // Fetch token so we can pass it in the URL; cookie may not be sent on WebSocket upgrade (e.g. cross-origin)
     this.getWsToken().subscribe({
@@ -6153,22 +6163,32 @@ export class ApiService {
           console.log(`WebSocket closed: code=${event.code}, reason="${event.reason || 'none'}", wasClean=${event.wasClean}`);
         }
 
-        // Only reconnect if it wasn't a normal closure (code 1000)
-        // Don't reconnect on authentication errors (code 1008) - latch so other pages don't spam (#532)
-        if (event.code !== 1000 && event.code !== 1008) {
+        // Only reconnect if it wasn't an intentional/normal closure (1000) or auth failure (1008).
+        if (!this.wsIntentionalClose && event.code !== 1000 && event.code !== 1008) {
+          const baseDelayMs = Math.min(30000, 1000 * Math.pow(2, this.wsReconnectAttempt));
+          const jitterMs = Math.floor(Math.random() * 500);
+          const delayMs = baseDelayMs + jitterMs;
+          this.wsReconnectAttempt = Math.min(this.wsReconnectAttempt + 1, 6);
           if (!environment.production) {
-            console.log('WebSocket will reconnect in 3 seconds...');
+            console.log(`WebSocket will reconnect in ${delayMs}ms (attempt ${this.wsReconnectAttempt})...`);
           }
-          // Reconnect after 3 seconds
-          setTimeout(() => this.connectWebSocket(), 3000);
+          if (this.wsReconnectTimer) {
+            clearTimeout(this.wsReconnectTimer);
+          }
+          this.wsReconnectTimer = setTimeout(() => {
+            this.wsReconnectTimer = null;
+            this.connectWebSocket();
+          }, delayMs);
         } else if (event.code === 1008) {
           this.wsAuthFailed = true;
+          this.wsReconnectAttempt = 0;
           console.warn(
             'WebSocket auth failed (1008); live updates paused until logout/relogin.',
             event.reason || 'Invalid authentication token',
             'If HTTP still works, check that pos-ws-bridge and pos-back share the same SECRET_KEY.'
           );
         } else if (event.code === 1000) {
+          this.wsReconnectAttempt = 0;
           if (!environment.production) {
             console.log('WebSocket closed normally');
           }
@@ -6184,6 +6204,11 @@ export class ApiService {
       };
 
       this.ws.onopen = () => {
+        const wasReconnect = this.wsReconnectAttempt > 0;
+        this.wsReconnectAttempt = 0;
+        if (wasReconnect) {
+          this.wsReconnected.next();
+        }
         if (!environment.production) {
           console.log('WebSocket connection opened successfully');
           console.log('WebSocket URL:', wsEndpoint);
@@ -6197,8 +6222,14 @@ export class ApiService {
 
   disconnectWebSocket(): void {
     this.wsAuthFailed = false;
+    this.wsReconnectAttempt = 0;
+    this.wsIntentionalClose = true;
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
     if (this.ws) {
-      this.ws.close();
+      this.ws.close(1000, 'Client disconnect');
       this.ws = null;
     }
   }

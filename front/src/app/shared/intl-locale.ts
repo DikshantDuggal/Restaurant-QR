@@ -4,7 +4,11 @@ import { TranslateService } from '@ngx-translate/core';
  * BCP 47 locale for Intl.NumberFormat / Date from the active UI language (ngx-translate).
  */
 export function intlLocaleFromTranslate(translate: TranslateService): string {
-  const raw = (translate.currentLang() || '').trim().toLowerCase();
+  const current =
+    typeof (translate as unknown as { currentLang?: unknown })?.currentLang === 'function'
+      ? (translate.currentLang() || '')
+      : (translate?.getCurrentLang?.() || '');
+  const raw = current.trim().toLowerCase();
   if (!raw) {
     return typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
   }

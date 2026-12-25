@@ -11,6 +11,8 @@ Mismatch or a CHANGE_THIS… placeholder on the bridge causes close code 1008
 ("Invalid authentication token") while HTTP auth still works (#532).
 """
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -76,16 +78,75 @@ async def validate_table_token(table_token: str) -> Optional[dict]:
         return None
 
 
+ALLOWED_TENANT_WS_ROLES = frozenset(
+    {
+        "owner",
+        "admin",
+        "kitchen",
+        "bartender",
+        "waiter",
+        "receptionist",
+        "accountant",
+    }
+)
+
+
+def _bridge_internal_signature() -> str:
+    return hmac.new(
+        SECRET_KEY.encode("utf-8"),
+        b"ws-bridge-internal-validate",
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def validate_jwt_token(token: str) -> Optional[dict]:
-    """Validate JWT token and extract tenant_id."""
+    """Validate JWT token signature, extract tenant_id, and check embedded role if present."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         tenant_id = payload.get("tenant_id")
         if tenant_id is None:
             return None
-        return {"tenant_id": tenant_id, "email": payload.get("sub")}
+        role = payload.get("role")
+        if role is not None and role not in ALLOWED_TENANT_WS_ROLES:
+            return None
+        return {
+            "tenant_id": tenant_id,
+            "email": payload.get("sub"),
+            "role": role,
+            "token_version": payload.get("token_version", 0),
+        }
     except JWTError:
         return None
+
+
+async def validate_tenant_ws_with_backend(
+    tenant_id: int, token: str
+) -> tuple[bool, int, str]:
+    """Verify live user token_version and role with pos-back."""
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(
+                f"{API_URL}/internal/validate-ws-token",
+                params={"tenant_id": tenant_id},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-WS-Bridge-Auth": _bridge_internal_signature(),
+                },
+            )
+            if response.status_code == 200:
+                data = response.json()
+                if data.get("valid") and data.get("tenant_id") == tenant_id:
+                    return True, 0, "ok"
+                return False, 1008, "Authentication token rejected"
+            if response.status_code in (401, 403, 404):
+                return False, 1008, "Authentication token revoked or unauthorized role"
+            logger.warning(
+                f"Unexpected status {response.status_code} from /internal/validate-ws-token"
+            )
+            return False, 1013, "Authorization service unavailable"
+    except Exception as e:
+        logger.error(f"Error validating tenant WS token with backend: {e}")
+        return False, 1013, "Authorization service temporarily unavailable"
 
 
 async def redis_listener():
@@ -433,6 +494,15 @@ async def websocket_tenant_endpoint(websocket: WebSocket, tenant_id: int):
             f"(token has {token_info['tenant_id']})"
         )
         await websocket.close(code=1008, reason="Tenant ID mismatch")
+        return
+
+    ok_live, close_code, close_reason = await validate_tenant_ws_with_backend(tenant_id, token)
+    if not ok_live:
+        logger.warning(
+            f"WebSocket /ws/tenant/{tenant_id}: Backend WS validation rejected connection "
+            f"from {client_host} (code={close_code}, reason={close_reason})"
+        )
+        await websocket.close(code=close_code, reason=close_reason)
         return
 
     logger.info(f"WebSocket /ws/tenant/{tenant_id}: Successfully authenticated for tenant {tenant_id} from {client_host}")

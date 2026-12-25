@@ -58,9 +58,9 @@ describe('table-floor-snap.util', () => {
     expect(near.x).toBe(100);
     expect(near.guides.find(g => g.orientation === 'vertical')?.kind).toBe('grid');
 
-    // align@95 (dist 3) vs grid@100 (dist 6): align is >2px closer → align wins
+    // align@95 (dist 1 at x=96) vs grid@100 (dist 4 at x=96): align is >2px closer -> align wins
     const clear = softSnapPosition({
-      x: 98,
+      x: 96,
       y: 200,
       enabled: true,
       gridSize: 20,

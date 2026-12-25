@@ -11,6 +11,7 @@ from sqlmodel import Session, select
 
 from . import models
 from .db import get_session
+from .html_sanitize import sanitize_contract_template_html
 from .permissions import Permission, require_permission
 from .rate_limits import admin_user_limit
 from .staff_contract_template_presets import list_presets_for_tenant
@@ -144,7 +145,7 @@ def import_staff_contract_template_from_preset(
         tenant_id=tid,
         template_key=key,
         name=preset.name.strip(),
-        body=preset.body or "",
+        body=sanitize_contract_template_html(preset.body or ""),
         locale=loc,
         kind=preset.kind,
         created_at=now,
@@ -185,7 +186,7 @@ def create_staff_contract_template(
         tenant_id=tid,
         template_key=body.template_key.strip(),
         name=body.name.strip(),
-        body=body.body or "",
+        body=sanitize_contract_template_html(body.body or ""),
         locale=loc,
         kind=body.kind,
         created_at=now,
@@ -236,7 +237,7 @@ def update_staff_contract_template(
     if "name" in data and data["name"] is not None:
         row.name = data["name"].strip()
     if "body" in data and data["body"] is not None:
-        row.body = data["body"]
+        row.body = sanitize_contract_template_html(data["body"])
     if "locale" in data:
         row.locale = _normalize_locale(data["locale"]) if data["locale"] is not None else None
     if "kind" in data:

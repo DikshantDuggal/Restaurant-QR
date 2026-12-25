@@ -491,8 +491,12 @@ export class CustomerDisplayComponent implements OnInit, OnDestroy {
     });
   }
 
+  private wsReconnectAttempt = 0;
+  private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsStopped = false;
+
   private connectWebSocket(): void {
-    if (this.ws || !this.tableToken) return;
+    if (this.ws || !this.tableToken || this.wsStopped) return;
     let wsUrl = environment.wsUrl;
     if (wsUrl.startsWith('/')) {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -501,6 +505,13 @@ export class CustomerDisplayComponent implements OnInit, OnDestroy {
       wsUrl = wsUrl.replace(/^http/, 'ws').replace(/^https/, 'wss');
     }
     this.ws = new WebSocket(`${wsUrl}/table/${this.tableToken}`);
+    this.ws.onopen = () => {
+      const wasReconnect = this.wsReconnectAttempt > 0;
+      this.wsReconnectAttempt = 0;
+      if (wasReconnect) {
+        this.refreshOrder(true);
+      }
+    };
     this.ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
@@ -523,9 +534,16 @@ export class CustomerDisplayComponent implements OnInit, OnDestroy {
         /* ignore */
       }
     };
-    this.ws.onclose = () => {
+    this.ws.onclose = (event) => {
       this.ws = null;
-      setTimeout(() => this.connectWebSocket(), 5000);
+      if (this.wsStopped || event.code === 1000 || event.code === 1008) return;
+      const delayMs = Math.min(30000, 1000 * Math.pow(2, this.wsReconnectAttempt)) + Math.floor(Math.random() * 500);
+      this.wsReconnectAttempt = Math.min(this.wsReconnectAttempt + 1, 6);
+      if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = setTimeout(() => {
+        this.wsReconnectTimer = null;
+        this.connectWebSocket();
+      }, delayMs);
     };
   }
 }

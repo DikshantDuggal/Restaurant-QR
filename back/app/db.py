@@ -1,7 +1,9 @@
 from collections.abc import Generator
 
+from sqlalchemy import text
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from .pg_enums import ensure_postgres_enum_types
 from .settings import settings
 
 
@@ -23,7 +25,18 @@ engine = create_engine(
 
 
 def create_db_and_tables() -> None:
+    ensure_postgres_enum_types(engine)
     SQLModel.metadata.create_all(engine)
+    if engine.dialect.name == "postgresql":
+        # Older migrations (e.g. 20261213223000) insert rows omitting newer NOT NULL
+        # columns that SQLModel create_all creates without PostgreSQL DEFAULT clauses.
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE IF EXISTS platform_activation_settings "
+                    "ALTER COLUMN event_three_login_days SET DEFAULT TRUE"
+                )
+            )
 
 
 def pool_capacity() -> int:
