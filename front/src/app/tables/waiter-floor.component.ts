@@ -20,6 +20,8 @@ import {
   CanvasTable,
   FiscalInvoicePublic,
   Floor,
+  GuestAssistanceRequest,
+  GuestAssistanceStatus,
   Order,
   OrderItem,
   Reservation,
@@ -29,6 +31,7 @@ import {
   TenantSettings,
   User,
 } from '../services/api.service';
+import { AudioService } from '../services/audio.service';
 import { OrderInvoicePrintService } from '../services/order-invoice-print.service';
 import { ApiErrorMessageService } from '../services/api-error-message.service';
 import { StaffToastService } from '../services/staff-toast.service';
@@ -81,6 +84,10 @@ interface ReservationsCue {
 
 const FREE_TABLE_NAME_PREVIEW = 4;
 
+/** Open table check age threshold before marking delayed in cues (15 minutes). */
+const ORDER_DELAYED_MS = 15 * 60 * 1000;
+const WF_SOUND_STORAGE_PREFIX = 'satisfecho_wf_sound_';
+
 type StripCueKind = 'ready' | 'held' | 'open_check' | 'payment';
 
 interface StripCue {
@@ -95,6 +102,7 @@ interface StripCue {
   waitingLabel: string;
   /** Optional secondary meta (station, open line count). */
   meta: string;
+  delayed?: boolean;
 }
 
 /** Same roles as `orderAccessGuard` — staff who may use /staff/orders */
@@ -531,6 +539,74 @@ const TAKE_AWAY_TABLE_NAMES = new Set(['take away', 'home ordering', 'takeaway',
             </div>
           </div>
         }
+        @if (transferOrder(); as xferOrder) {
+          <div class="modal-overlay" data-testid="waiter-floor-transfer-modal" (click)="closeTransferModal()">
+            <div class="modal email-invoice-modal" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+              <h3>{{ 'WAITER_FLOOR.TRANSFER_MODAL_TITLE' | translate: { id: xferOrder.id } }}</h3>
+              <p class="email-invoice-meta">
+                {{ xferOrder.table_name || ('WAITER_FLOOR.TABLE_ID' | translate: { id: xferOrder.table_id }) }}
+                · {{ formatCents(xferOrder.total_cents) }}
+              </p>
+              <label for="waiter-transfer-target">{{ 'WAITER_FLOOR.TRANSFER_TARGET_TABLE' | translate }}</label>
+              <select
+                id="waiter-transfer-target"
+                class="form-input"
+                [(ngModel)]="transferTargetTableId"
+                name="transferTargetTableId"
+                data-testid="waiter-floor-transfer-target"
+              >
+                <option [ngValue]="null" disabled>
+                  {{ 'WAITER_FLOOR.WAITLIST_SEAT_TABLE_PLACEHOLDER' | translate }}
+                </option>
+                @for (t of transferTargetTables(); track t.id) {
+                  <option [ngValue]="t.id">
+                    {{ t.name }}@if (t.is_active) { {{ 'WAITER_FLOOR.TRANSFER_OCCUPIED_HINT' | translate }} }
+                  </option>
+                }
+              </select>
+              <label for="waiter-transfer-reason">{{ 'WAITER_FLOOR.TRANSFER_REASON' | translate }}</label>
+              <input
+                id="waiter-transfer-reason"
+                type="text"
+                class="form-input"
+                maxlength="250"
+                [(ngModel)]="transferReason"
+                name="transferReason"
+                [placeholder]="'WAITER_FLOOR.TRANSFER_REASON_PLACEHOLDER' | translate"
+                data-testid="waiter-floor-transfer-reason"
+              />
+              @if (transferError()) {
+                <p class="guest-invoice-error" role="alert" data-testid="waiter-floor-transfer-error">
+                  {{ transferError() }}
+                </p>
+              }
+              <div class="guest-invoice-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  (click)="closeTransferModal()"
+                  [disabled]="transferSubmitting()"
+                  data-testid="waiter-floor-transfer-cancel"
+                >
+                  {{ 'COMMON.CANCEL' | translate }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  (click)="submitTransferTable()"
+                  [disabled]="transferSubmitting() || transferTargetTableId == null"
+                  data-testid="waiter-floor-transfer-confirm"
+                >
+                  {{
+                    transferSubmitting()
+                      ? ('WAITER_FLOOR.TRANSFER_TRANSFERRING' | translate)
+                      : ('WAITER_FLOOR.TRANSFER_SUBMIT' | translate)
+                  }}
+                </button>
+              </div>
+            </div>
+          </div>
+        }
         @if (orderToMarkPaid(); as payOrder) {
           <app-order-payment-modal
             [order]="payOrder"
@@ -550,6 +626,27 @@ const TAKE_AWAY_TABLE_NAMES = new Set(['take away', 'home ordering', 'takeaway',
               <p class="subtitle">{{ 'WAITER_FLOOR.SUBTITLE' | translate }}</p>
             </div>
             <div class="header-actions">
+              @if (activeAssistanceRequests().length > 0) {
+                <button
+                  type="button"
+                  class="btn btn-sm assistance-pill"
+                  [class.assistance-pill--urgent]="newAssistanceCount() > 0"
+                  (click)="openAssistanceQueue()"
+                  data-testid="waiter-floor-assistance-pill"
+                >
+                  {{ 'WAITER_FLOOR.ASSISTANCE_TITLE' | translate }} ({{ activeAssistanceRequests().length }})
+                </button>
+              }
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm sound-toggle-btn"
+                (click)="toggleSound()"
+                [attr.aria-pressed]="soundEnabled()"
+                data-testid="waiter-floor-sound-toggle"
+              >
+                <span aria-hidden="true">{{ soundEnabled() ? '🔔' : '🔕' }}</span>
+                <span>{{ (soundEnabled() ? 'WAITER_FLOOR.SOUND_ON' : 'WAITER_FLOOR.SOUND_OFF') | translate }}</span>
+              </button>
               <button
                 type="button"
                 class="btn btn-ghost btn-sm"
@@ -1100,6 +1197,16 @@ const TAKE_AWAY_TABLE_NAMES = new Set(['take away', 'home ordering', 'takeaway',
                         {{ 'ORDERS.FINISH_ORDER' | translate }}
                       </button>
                     }
+                    @if (canTransferOrder(order)) {
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        (click)="openTransferModal(order)"
+                        data-testid="waiter-floor-transfer-table"
+                      >
+                        {{ 'WAITER_FLOOR.TRANSFER_TABLE' | translate }}
+                      </button>
+                    }
                     <button
                       type="button"
                       class="btn btn-secondary btn-sm table-detail-edit-btn"
@@ -1198,6 +1305,130 @@ const TAKE_AWAY_TABLE_NAMES = new Set(['take away', 'home ordering', 'takeaway',
             }
           </aside>
         } @else {
+          <section
+            class="side-panel assistance-panel"
+            [class.side-panel--collapsed]="assistanceCollapsed()"
+            data-testid="waiter-floor-assistance-panel"
+            aria-labelledby="waiter-floor-assistance-title"
+          >
+            <div class="side-panel-header">
+              <div class="side-panel-header-text">
+                <h2 id="waiter-floor-assistance-title">
+                  {{ 'WAITER_FLOOR.ASSISTANCE_TITLE' | translate }}
+                  @if (newAssistanceCount() > 0) {
+                    <span class="assistance-new-count" data-testid="waiter-floor-assistance-new-count">
+                      {{ 'WAITER_FLOOR.ASSISTANCE_NEW_BADGE' | translate: { count: newAssistanceCount() } }}
+                    </span>
+                  }
+                </h2>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm collapse-btn collapse-btn--icon"
+                (click)="assistanceCollapsed.set(!assistanceCollapsed())"
+                [attr.aria-expanded]="!assistanceCollapsed()"
+                data-testid="waiter-floor-assistance-toggle"
+              >
+                <svg
+                  class="collapse-chevron"
+                  [class.collapse-chevron--collapsed]="assistanceCollapsed()"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+            </div>
+            @if (!assistanceCollapsed()) {
+              @if (assistanceLoading() && activeAssistanceRequests().length === 0) {
+                <p class="side-panel-empty">{{ 'COMMON.LOADING' | translate }}</p>
+              } @else if (activeAssistanceRequests().length === 0) {
+                <p class="side-panel-empty" data-testid="waiter-floor-assistance-empty">
+                  {{ 'WAITER_FLOOR.ASSISTANCE_EMPTY' | translate }}
+                </p>
+              } @else {
+                <ul class="assistance-list" data-testid="waiter-floor-assistance-list">
+                  @for (req of activeAssistanceRequests(); track req.id) {
+                    <li
+                      class="assistance-row"
+                      [attr.data-status]="req.status"
+                      [attr.data-testid]="'waiter-floor-assistance-item-' + req.id"
+                    >
+                      <div class="assistance-row-top">
+                        <span class="assistance-cat">{{ assistanceCategoryKey(req.category) | translate }}</span>
+                        <span class="assistance-status" [attr.data-status]="req.status">
+                          {{ assistanceStatusKey(req.status) | translate }}
+                        </span>
+                      </div>
+                      <div class="assistance-row-meta">
+                        <button
+                          type="button"
+                          class="btn-link assistance-table-btn"
+                          (click)="focusTableFromAssistance(req.table_id)"
+                        >
+                          {{ req.table_name || ('WAITER_FLOOR.TABLE_ID' | translate: { id: req.table_id }) }}
+                        </button>
+                        @if (req.floor_name) {
+                          <span>· {{ req.floor_name }}</span>
+                        }
+                        <span>· {{ stripWaitingLabel(req.created_at) }}</span>
+                      </div>
+                      @if (req.message) {
+                        <p class="assistance-msg">{{ req.message }}</p>
+                      }
+                      <div class="assistance-actions">
+                        @if (req.status === 'NEW') {
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-sm"
+                            (click)="advanceAssistance(req, 'acknowledge')"
+                            [disabled]="assistanceUpdatingId() === req.id"
+                            [attr.data-testid]="'waiter-floor-assistance-ack-' + req.id"
+                          >
+                            {{ 'WAITER_FLOOR.ASSISTANCE_ACK' | translate }}
+                          </button>
+                        }
+                        @if (req.status === 'NEW' || req.status === 'ACKNOWLEDGED') {
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-sm"
+                            (click)="advanceAssistance(req, 'in-progress')"
+                            [disabled]="assistanceUpdatingId() === req.id"
+                            [attr.data-testid]="'waiter-floor-assistance-start-' + req.id"
+                          >
+                            {{ 'WAITER_FLOOR.ASSISTANCE_START' | translate }}
+                          </button>
+                        }
+                        <button
+                          type="button"
+                          class="btn btn-success btn-sm"
+                          (click)="advanceAssistance(req, 'resolve')"
+                          [disabled]="assistanceUpdatingId() === req.id"
+                          [attr.data-testid]="'waiter-floor-assistance-resolve-' + req.id"
+                        >
+                          {{ 'WAITER_FLOOR.ASSISTANCE_RESOLVE' | translate }}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-sm"
+                          (click)="advanceAssistance(req, 'cancel')"
+                          [disabled]="assistanceUpdatingId() === req.id"
+                          [attr.data-testid]="'waiter-floor-assistance-cancel-' + req.id"
+                        >
+                          {{ 'WAITER_FLOOR.ASSISTANCE_CANCEL' | translate }}
+                        </button>
+                      </div>
+                    </li>
+                  }
+                </ul>
+              }
+            }
+          </section>
           <aside
             class="side-panel reservations-panel"
             [class.side-panel--collapsed]="reservationsCollapsed()"
@@ -1622,7 +1853,14 @@ const TAKE_AWAY_TABLE_NAMES = new Set(['take away', 'home ordering', 'takeaway',
                         [attr.data-testid]="'waiter-floor-strip-cue-' + cue.kind"
                         (click)="onStripCueClick(cue)"
                       >
-                        <span class="strip-cue-kind">{{ stripKindLabelKey(cue.kind) | translate }}</span>
+                        <span class="strip-cue-kind">
+                          {{ stripKindLabelKey(cue.kind) | translate }}
+                          @if (cue.delayed) {
+                            <span class="strip-cue-delayed-tag" data-testid="waiter-floor-strip-delayed">
+                              · {{ 'WAITER_FLOOR.STRIP_DELAYED' | translate }}
+                            </span>
+                          }
+                        </span>
                         <span class="strip-cue-title">{{ cue.title }}</span>
                         <span class="strip-cue-meta">
                           <span
@@ -2937,6 +3175,101 @@ const TAKE_AWAY_TABLE_NAMES = new Set(['take away', 'home ordering', 'takeaway',
     .edit-order-picked-up {
       width: 100%;
     }
+    .assistance-pill {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+      font-weight: 600;
+    }
+    .assistance-pill--urgent {
+      background: #dc2626;
+      color: #fff;
+      border-color: #b91c1c;
+    }
+    .assistance-new-count {
+      display: inline-block;
+      margin-left: 0.35rem;
+      padding: 0.08rem 0.45rem;
+      border-radius: 999px;
+      background: #dc2626;
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 700;
+      vertical-align: middle;
+    }
+    .assistance-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .assistance-row {
+      border: 1px solid var(--color-border, #d1d5db);
+      border-left: 4px solid #f59e0b;
+      border-radius: 0.6rem;
+      background: var(--color-subtle, #f9fafb);
+      padding: 0.45rem 0.55rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .assistance-row[data-status='NEW'] {
+      border-left-color: #dc2626;
+      background: #fef2f2;
+    }
+    .assistance-row[data-status='IN_PROGRESS'] {
+      border-left-color: #2563eb;
+    }
+    .assistance-row-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .assistance-cat {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--color-text, #111827);
+    }
+    .assistance-status {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--color-text-muted, #6b7280);
+    }
+    .assistance-row-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      font-size: 0.76rem;
+      color: var(--color-text-muted, #6b7280);
+    }
+    .assistance-table-btn {
+      font-weight: 600;
+      font-size: 0.78rem;
+    }
+    .assistance-msg {
+      margin: 0;
+      font-size: 0.78rem;
+      color: var(--color-text, #1f2937);
+    }
+    .assistance-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+      margin-top: 0.15rem;
+    }
+    .sound-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .strip-cue-delayed-tag {
+      color: #b91c1c;
+      font-weight: 800;
+    }
     .orders-strip--collapsed {
       overflow: visible;
     }
@@ -3047,6 +3380,7 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
   private permissions = inject(PermissionService);
   private viewPrefs = inject(WaiterFloorViewPreferenceService);
   private translate = inject(TranslateService);
+  private audio = inject(AudioService);
   @ViewChild('canvasArea') canvasArea?: ElementRef<HTMLElement>;
 
   floors = signal<Floor[]>([]);
@@ -3146,7 +3480,40 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
   wlFormNotifyWhatsapp = false;
   wlFormNotifyEmail = false;
   seatError = signal('');
+  assistanceRequests = signal<GuestAssistanceRequest[]>([]);
+  assistanceLoading = signal(false);
+  assistanceUpdatingId = signal<number | null>(null);
+  assistanceCollapsed = signal(false);
+  soundEnabled = signal(true);
+  transferOrder = signal<Order | null>(null);
+  transferTargetTableId: number | null = null;
+  transferReason = '';
+  transferSubmitting = signal(false);
+  transferError = signal<string | null>(null);
+
+  activeAssistanceRequests = computed((): GuestAssistanceRequest[] => {
+    const orderRank: Record<string, number> = { NEW: 0, ACKNOWLEDGED: 1, IN_PROGRESS: 2 };
+    return this.assistanceRequests()
+      .filter((r) => r.status === 'NEW' || r.status === 'ACKNOWLEDGED' || r.status === 'IN_PROGRESS')
+      .slice()
+      .sort((a, b) => (orderRank[a.status] ?? 9) - (orderRank[b.status] ?? 9));
+  });
+
+  newAssistanceCount = computed(
+    (): number => this.activeAssistanceRequests().filter((r) => r.status === 'NEW').length,
+  );
+
+  transferTargetTables = computed((): CanvasTable[] => {
+    const current = this.transferOrder()?.table_id ?? null;
+    return this.tables()
+      .filter((t) => t.id != null && t.id !== current)
+      .slice()
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  });
+
   private wsSub?: Subscription;
+  private orderWsSub?: Subscription;
+  private wsReconnectSub?: Subscription;
 
   private panX = signal(0);
   private panY = signal(0);
@@ -3385,6 +3752,8 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
         if (active.length > 0) {
           seenOpen.add(order.id);
           // Age = time since order opened (created_at).
+          const createdMs = order.created_at ? Date.parse(order.created_at) : Number.NaN;
+          const isDelayed = Number.isFinite(createdMs) && nowMs - createdMs >= ORDER_DELAYED_MS;
           cues.push({
             id: `open-${order.id}`,
             kind: 'open_check',
@@ -3394,6 +3763,7 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
             title: `Order #${order.id}`,
             waitingLabel: this.stripWaitingLabel(order.created_at, nowMs),
             meta: `${active.length} open`,
+            delayed: isDelayed,
           });
         }
       }
@@ -3470,6 +3840,7 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
         this.loadWaitlist(true);
       },
     });
+    this.restoreSoundPref();
     this.refresh();
     this.durationTimer = setInterval(() => this.nowTick.set(Date.now()), 30_000);
     this.pollTimer = setInterval(() => this.refresh(true), 20_000);
@@ -3487,6 +3858,36 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
         this.loadReservations(true);
         this.loadWaitlist(true);
       });
+      if (this.api.orderUpdates$) {
+        this.orderWsSub = this.api.orderUpdates$.subscribe((ev: unknown) => {
+          if (ev && typeof ev === 'object' && 'type' in ev) {
+            const eventType = String((ev as { type?: unknown }).type || '');
+            if (eventType === 'guest_assistance_created') {
+              if (this.soundEnabled()) {
+                this.audio.playUrgentWaiterAlert();
+              }
+              this.loadAssistanceRequests(true);
+              return;
+            }
+            if (eventType === 'guest_assistance_updated') {
+              this.loadAssistanceRequests(true);
+              return;
+            }
+            if (eventType === 'item_status_updated' || eventType === 'order_status_updated') {
+              const status = String((ev as { status?: unknown }).status || '').toLowerCase();
+              if (status === 'ready' && this.soundEnabled()) {
+                this.audio.playDishReadyAlert();
+              }
+            }
+          }
+          this.refresh(true);
+        });
+      }
+      if (this.api.wsReconnected$) {
+        this.wsReconnectSub = this.api.wsReconnected$.subscribe(() => {
+          this.refresh(true);
+        });
+      }
     } catch {
       // continue without WebSocket
     }
@@ -3499,10 +3900,16 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
     if (this.emailInvoiceSearchTimer) clearTimeout(this.emailInvoiceSearchTimer);
     this.emailInvoiceSearchSub?.unsubscribe();
     this.wsSub?.unsubscribe();
+    this.orderWsSub?.unsubscribe();
+    this.wsReconnectSub?.unsubscribe();
   }
 
   @HostListener('document:keydown.escape')
   onEscapeKey(): void {
+    if (this.transferOrder()) {
+      this.closeTransferModal();
+      return;
+    }
     if (this.emailInvoiceGuestOpen()) {
       this.closeEmailInvoiceGuestForm();
       return;
@@ -3796,6 +4203,164 @@ export class WaiterFloorComponent implements OnInit, OnDestroy {
     this.loadOrders(quiet);
     this.loadReservations(quiet);
     this.loadWaitlist(quiet);
+    this.loadAssistanceRequests(quiet);
+  }
+
+  private soundStorageKey(): string {
+    const userId = this.api.getCurrentUser()?.id ?? 'anon';
+    return `${WF_SOUND_STORAGE_PREFIX}${userId}`;
+  }
+
+  private restoreSoundPref(): void {
+    try {
+      const stored = localStorage.getItem(this.soundStorageKey());
+      const enabled = stored !== 'false';
+      this.soundEnabled.set(enabled);
+      this.audio.setEnabled(enabled);
+    } catch {
+      this.soundEnabled.set(true);
+      this.audio.setEnabled(true);
+    }
+  }
+
+  toggleSound(): void {
+    const next = !this.soundEnabled();
+    this.soundEnabled.set(next);
+    this.audio.setEnabled(next);
+    try {
+      localStorage.setItem(this.soundStorageKey(), next ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+    if (next) {
+      this.audio.unlock().then(() => this.audio.playPing(880, 90));
+    }
+  }
+
+  openAssistanceQueue(): void {
+    this.clearTableSelection();
+    this.assistanceCollapsed.set(false);
+  }
+
+  loadAssistanceRequests(quiet = false): void {
+    if (!quiet) this.assistanceLoading.set(true);
+    this.api.listStaffAssistanceRequests({ active_only: true }).subscribe({
+      next: (res) => {
+        this.assistanceRequests.set(res?.requests || []);
+        this.assistanceLoading.set(false);
+      },
+      error: () => {
+        this.assistanceLoading.set(false);
+      },
+    });
+  }
+
+  assistanceCategoryKey(category: string | null | undefined): string {
+    const map: Record<string, string> = {
+      call_waiter: 'WAITER_FLOOR.ASSISTANCE_CAT_CALL_WAITER',
+      water: 'WAITER_FLOOR.ASSISTANCE_CAT_WATER',
+      assistance: 'WAITER_FLOOR.ASSISTANCE_CAT_ASSISTANCE',
+      bill: 'WAITER_FLOOR.ASSISTANCE_CAT_BILL',
+      report_issue: 'WAITER_FLOOR.ASSISTANCE_CAT_REPORT_ISSUE',
+    };
+    return map[String(category || '').toLowerCase()] ?? 'WAITER_FLOOR.ASSISTANCE_CAT_ASSISTANCE';
+  }
+
+  assistanceStatusKey(status: GuestAssistanceStatus | string): string {
+    if (status === 'NEW') return 'WAITER_FLOOR.ASSISTANCE_STATUS_NEW';
+    if (status === 'ACKNOWLEDGED') return 'WAITER_FLOOR.ASSISTANCE_STATUS_ACKNOWLEDGED';
+    return 'WAITER_FLOOR.ASSISTANCE_STATUS_IN_PROGRESS';
+  }
+
+  focusTableFromAssistance(tableId: number | null | undefined): void {
+    if (tableId == null) return;
+    const t = this.tables().find((row) => row.id === tableId);
+    if (!t) return;
+    if (t.floor_id != null && t.floor_id !== this.selectedFloorId()) {
+      this.selectFloor(t.floor_id);
+    }
+    this.selectedTableId.set(tableId);
+  }
+
+  advanceAssistance(
+    req: GuestAssistanceRequest,
+    action: 'acknowledge' | 'in-progress' | 'resolve' | 'cancel',
+  ): void {
+    if (req.id == null) return;
+    this.assistanceUpdatingId.set(req.id);
+    const call =
+      action === 'acknowledge'
+        ? this.api.acknowledgeAssistanceRequest(req.id)
+        : action === 'in-progress'
+          ? this.api.startAssistanceRequest(req.id)
+          : action === 'resolve'
+            ? this.api.resolveAssistanceRequest(req.id)
+            : this.api.cancelAssistanceRequestStaff(req.id);
+    call.subscribe({
+      next: () => {
+        this.assistanceUpdatingId.set(null);
+        this.showToast(this.translate.instant('WAITER_FLOOR.ASSISTANCE_UPDATED_OK'), 'success');
+        this.loadAssistanceRequests(true);
+      },
+      error: (err) => {
+        this.assistanceUpdatingId.set(null);
+        this.showToast(
+          this.apiErr.fromHttpError(err, 'WAITER_FLOOR.ASSISTANCE_UPDATE_FAIL'),
+          'error',
+        );
+      },
+    });
+  }
+
+  canTransferOrder(order: Order): boolean {
+    if (!order.id || order.table_id == null) return false;
+    if (order.paid_at || order.status === 'paid' || order.status === 'cancelled') return false;
+    const ch = String(order.order_channel || 'table').toLowerCase();
+    if (ch !== 'table') return false;
+    return this.permissions.hasPermission(this.api.getCurrentUser(), 'order:update_status');
+  }
+
+  openTransferModal(order: Order): void {
+    if (!this.canTransferOrder(order)) return;
+    this.transferOrder.set(order);
+    this.transferTargetTableId = null;
+    this.transferReason = '';
+    this.transferError.set(null);
+  }
+
+  closeTransferModal(): void {
+    this.transferOrder.set(null);
+    this.transferTargetTableId = null;
+    this.transferReason = '';
+    this.transferError.set(null);
+    this.transferSubmitting.set(false);
+  }
+
+  submitTransferTable(): void {
+    const order = this.transferOrder();
+    if (!order?.id || this.transferTargetTableId == null || this.transferSubmitting()) return;
+    const targetId = this.transferTargetTableId;
+    this.transferSubmitting.set(true);
+    this.transferError.set(null);
+    this.api.transferOrderTable(order.id, targetId, this.transferReason).subscribe({
+      next: (res) => {
+        this.transferSubmitting.set(false);
+        this.closeTransferModal();
+        this.showToast(
+          this.translate.instant('WAITER_FLOOR.TRANSFER_OK', { table: res.to_table_name }),
+          'success',
+        );
+        this.selectedTableId.set(res.to_table_id);
+        this.focusedOrderId.set(res.order_id);
+        this.refresh(true);
+      },
+      error: (err) => {
+        this.transferSubmitting.set(false);
+        this.transferError.set(
+          this.apiErr.fromHttpError(err, 'WAITER_FLOOR.TRANSFER_FAIL'),
+        );
+      },
+    });
   }
 
   private loadOrders(_quiet = false): void {

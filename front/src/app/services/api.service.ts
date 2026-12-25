@@ -56,6 +56,18 @@ export interface GuestAssistanceRequest {
   is_mine?: boolean;
 }
 
+export interface OrderTransferResult {
+  order_id: number;
+  from_table_id: number;
+  from_table_name: string;
+  to_table_id: number;
+  to_table_name: string;
+  source_freed: boolean;
+  moved_reservations: number;
+  moved_assistance_requests: number;
+  reason?: string;
+}
+
 /** Staff sidebar/dashboard/route modules (tenant owner toggles in Settings). */
 export type TenantUiModuleKey =
   | 'tables'
@@ -5305,6 +5317,21 @@ export class ApiService {
     return this.http.post<{ request: GuestAssistanceRequest }>(
       `${this.apiUrl}/assistance-requests/${requestId}/cancel`,
       {},
+    );
+  }
+
+  transferOrderTable(
+    orderId: number,
+    targetTableId: number,
+    reason?: string,
+  ): Observable<OrderTransferResult> {
+    return this.http.post<OrderTransferResult>(
+      `${this.apiUrl}/orders/${orderId}/transfer-table`,
+      {
+        target_table_id: targetTableId,
+        move_active_assistance: true,
+        reason: reason?.trim() || null,
+      },
     );
   }
 

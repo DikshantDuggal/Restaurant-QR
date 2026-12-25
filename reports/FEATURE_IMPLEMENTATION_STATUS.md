@@ -32,10 +32,10 @@ Status Legend:
 ## Area C - Waiter & Floor Management
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Waiter floor, floor canvas, join groups, combine orders, split bills | `PARTIAL (EXISTING BASELINE)` | Preserve existing workflows | PARTIAL (EXISTING BASELINE) |
-| Real-time `orderUpdates$` + Guest Assistance queue on `/waiter` | `NOT STARTED` | Subscribe `WaiterFloorComponent` to `orderUpdates$` + live assistance requests | NOT STARTED |
-| Table transfers (`POST /orders/{id}/transfer-table` + UI) | `NOT STARTED` | Safe atomic table transfer (frees old table or preserves group integrity) + UI dialog | NOT STARTED |
-| Waiter RBAC strict isolation & notification sound toggles | `PARTIAL (EXISTING BASELINE)` | Verify RBAC bounds (`Waiter` cannot access admin/settings routes) & user sound control | PARTIAL (EXISTING BASELINE) |
+| Waiter floor, floor canvas, join groups, combine orders, split bills | `PARTIAL (EXISTING BASELINE)` | Preserved existing floor, group, combine, and split payment workflows + highlighted delayed open checks (>15m) | COMPLETE & VERIFIED |
+| Real-time `orderUpdates$` + Guest Assistance queue on `/waiter` | `NOT STARTED` | Wired `orderUpdates$` + `wsReconnected$` in `WaiterFloorComponent` with live Guest Assistance queue (`NEW -> ACKNOWLEDGED -> IN_PROGRESS -> RESOLVED / CANCELLED`) & click-to-focus table (`waiter-floor.component.spec.ts`) | COMPLETE & VERIFIED |
+| Table transfers (`POST /orders/{id}/transfer-table` + UI) | `NOT STARTED` | Added atomic row-locked `POST /orders/{order_id}/transfer-table` (moves active order, frees source table, transfers PIN/seated reservation/active assistance, rejects occupied `409`) + Waiter Floor transfer modal (`test_waiter_floor_phase4.py`) | COMPLETE & VERIFIED |
+| Waiter RBAC strict isolation & notification sound toggles | `PARTIAL (EXISTING BASELINE)` | Verified waiter role RBAC boundaries (`403` on settings/tables/users/products) and persisted user sound mute/unmute toggle + urgent waiter/dish-ready alerts (`AudioService`) | COMPLETE & VERIFIED |
 
 ## Area D - Inventory & Recipe Management
 | Requirement | Baseline State | Target Work | Status |

@@ -20,6 +20,7 @@ ACTION_ITEM_REMOVE = "item_remove"
 ACTION_ITEM_EDIT = "item_edit"
 ACTION_ITEM_REPLACE = "item_replace"
 ACTION_COMBINE_ORDERS = "combine_orders"
+ACTION_TRANSFER_TABLE = "transfer_table"
 
 
 def record_order_change(

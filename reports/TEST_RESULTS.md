@@ -53,3 +53,12 @@
 | Phase 3 KDS Concurrency, Station & SLA Suites | `docker exec pos-back python3 -m pytest /app/tests/test_kds_phase3_concurrency.py /app/tests/test_kitchen_stations.py /app/tests/test_kitchen_sla.py -v` | `pos-back` + PostgreSQL 18 | **PASS** | `18 passed, 239 warnings in 57.79s` (including multi-threaded `Barrier(2)` `[200, 409]` contention check) |
 | Angular Production-style CSR Build | `npx ng build --configuration development-no-ssr` | Host Windows (`D:\...\front`) | **PASS** | Clean build (`Output location: .../dist/front`) |
 | Angular Karma Unit Suite (incl. `KitchenDisplayComponent`) | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 52 SUCCESS` |
+
+---
+
+## Phase 4 Verification Run (2026-12-25 - Waiter Floor Queue & Table Transfers)
+
+| Check / Suite | Command | Environment | Outcome | Observed Result |
+|---|---|---|---|---|
+| Phase 4 Table Transfer, RBAC & Guest Assistance Suites | `docker exec pos-back python3 -m pytest /app/tests/test_waiter_floor_phase4.py /app/tests/test_guest_assistance.py -v` | `pos-back` + PostgreSQL 18 | **PASS** | `4 passed, 240 warnings in 28.33s` (atomic table moves, `409` occupied conflict, cross-tenant `404`, strict waiter `403` boundaries, assistance lifecycle) |
+| Angular Karma Unit Suite (incl. `WaiterFloorComponent`) | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 55 SUCCESS` |

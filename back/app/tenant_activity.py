@@ -16,6 +16,7 @@ ACTION_USER_DELETE = "user_delete"
 ACTION_USER_ROLE_CHANGE = "user_role_change"
 ACTION_TABLE_JOIN = "table_join"
 ACTION_TABLE_UNJOIN = "table_unjoin"
+ACTION_TABLE_TRANSFER = "table_transfer"
 ACTION_CASH_SETTINGS_CHANGE = "cash_settings_change"
 
 CATEGORY_ACTIONS: dict[str, frozenset[str]] = {
@@ -23,7 +24,7 @@ CATEGORY_ACTIONS: dict[str, frozenset[str]] = {
     "staff": frozenset(
         {ACTION_USER_CREATE, ACTION_USER_DELETE, ACTION_USER_ROLE_CHANGE}
     ),
-    "floor": frozenset({ACTION_TABLE_JOIN, ACTION_TABLE_UNJOIN}),
+    "floor": frozenset({ACTION_TABLE_JOIN, ACTION_TABLE_UNJOIN, ACTION_TABLE_TRANSFER}),
     "cash": frozenset({ACTION_CASH_SETTINGS_CHANGE}),
 }
 

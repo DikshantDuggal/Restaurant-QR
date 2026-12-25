@@ -81,6 +81,7 @@ from .table_helpers import (
 )
 from .language_service import get_requested_language as _get_requested_language
 from .assistance_routes import public_assistance_router, staff_assistance_router
+from .order_transfer_routes import router as order_transfer_router
 from .public_menu_routes import router as public_menu_router
 from .public_tenant_routes import router as public_tenant_router
 from .tenant_settings_routes import router as tenant_settings_router
@@ -962,6 +963,7 @@ app.include_router(table_groups_router, prefix="/table-groups", tags=["Tables"])
 app.include_router(public_menu_router)  # /menu/{table_token}* public menu + cart + call waiter (#634)
 app.include_router(public_assistance_router)  # /menu/{table_token}/assistance* persisted call-waiter lifecycle
 app.include_router(staff_assistance_router)  # /assistance-requests* staff/waiter queue & transitions
+app.include_router(order_transfer_router)  # POST /orders/{id}/transfer-table atomic table move
 app.include_router(public_tenant_router)  # /public/tenants*, resolve-host, waiting-list public (#635)
 app.include_router(tenant_settings_router)  # /tenant/settings*, opening-hours, kitchen, logo (#647)
 app.include_router(auth_router)  # /register, /token, OTP, password-reset, refresh, onboarding (#648)
