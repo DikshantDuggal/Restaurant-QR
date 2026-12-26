@@ -85,17 +85,17 @@ Kitchen display and customer menu - a quick visual sense of the product.
 | **Orders** | Full lifecycle (pending → preparing → ready → delivered → paid). Session-based orders per browser. Item-level status; partial delivery; order modification and cancellation before delivery; soft delete with “Show removed items” in staff UI. Session rules and status reset: [docs/0008-order-management-logic.md](docs/0008-order-management-logic.md). **Print invoice** and **Print Factura** (with optional billing customer and tax breakdown) open the browser print dialog. See [docs/0017-billing-customers-factura.md](docs/0017-billing-customers-factura.md). |
 | **Tax (IVA)** | Tax-inclusive pricing with per-tenant tax rates (name, rate %, validity). Default tax in Settings; product-level tax override. Order items store applied tax snapshot for invoice breakdown. |
 | **Billing customers (Factura)** | Register customers that need a tax invoice with company details (name, company, CIF/tax ID, address, email, phone). List and search at `/customers`; from Orders, **Print Factura** lets you select a customer and print an invoice with “Bill to” block; optionally save the customer on the order. End-user accounts and MFA are not shipped ([docs/0002-customer-features-plan.md](docs/0002-customer-features-plan.md)). |
-| **Customer menu** | Browse menu, cart, place order, order history. |
-| **Kitchen display** | Dedicated full-screen view at `/kitchen`: large order cards, auto-refresh and WebSocket updates, optional sound on new orders. Read-only; same access as Orders. See [docs/0015-kitchen-display.md](docs/0015-kitchen-display.md). |
-| **Reports** | Sales & revenue at `/reports` (owner/admin/**accountant**): date range, summary (total revenue, order count, average payment per client), reservation count and by source (public/staff), by product/category/table/waiter, **by payment method** (cash/card/etc. from payment legs; daily + category/table), charts, CSV/Excel export. Accountant is reports-only (`report:read`). See [docs/0016-reports.md](docs/0016-reports.md). |
-| **Payments** | **Stripe** and **Revolut** (online checkout on the customer menu; per-tenant configuration in **Settings**). **Cash** and **card terminal (dataphone)** when staff marks the order paid. Optional **immediate payment required** (checkout opens right after placing order). Revolut sandbox and redirect URLs: [docs/REVOLUT.md](docs/REVOLUT.md). |
+| **Customer menu** | Browse menu with live search, dietary filters, stock availability, customizations, cart management, **Call Waiter & Table Assistance** (`NEW -> ACKNOWLEDGED -> IN_PROGRESS -> RESOLVED`), live order status, and privacy-scoped order history. |
+| **Kitchen & bar displays** | Dedicated full-screen station-routed displays (`/kitchen` and `/bar`), atomic concurrency control (`version` + `409 Conflict`), course pacing, allergen warnings, modifier diffs, cancelled item visibility, SLA timers, sound controls, and WebSocket reconnection sync. |
+| **Reports** | Sales & revenue at `/reports` (owner/admin/**accountant**): business-timezone (`tenant.timezone`) reporting, tax/discount/voided/cancelled separation, weekly/monthly trends, peak business hours, least-selling items, **inventory consumption & waste**, **by payment method**, charts, and section CSV/Excel export (`report:read`). |
+| **Payments** | **Cash**, **Card terminal**, **Stripe** (Card/Crypto), **Revolut**, **Manual UPI QR** (`upi://pay` QR with honest pending staff confirmation - never auto-confirmed), and optional **Razorpay** integration (HMAC webhook verification + event dedupe). Self-hosted core requires zero paid external subscriptions; optional payment gateways charge provider transaction fees directly on the restaurant's merchant account. |
 | **Tables** | Table management, QR codes, canvas view. QR print/display cards (owner/admin setup) show a large table label and the public platform host. Waiter/receptionist tiles stay status-first without giant QR (#522). Table activation and 4-digit PIN so only present guests can order; PIN rate limiting via Redis. See [docs/0009-table-pin-security.md](docs/0009-table-pin-security.md). |
 | **Waiter floor** | Staff service plan at `/waiter` (sidebar **Waiter floor**): read-only live table status, tap to open/start orders. No layout edit or giant QR; setup stays under Tables. See [docs/0116-waiter-floor-design.md](docs/0116-waiter-floor-design.md) (#520/#522). |
 | **Staff navigation** | After sign-in, the sidebar matches operational areas: **Dashboard**, **My shift** (optional), **Orders**, **Reservations** and **Guest feedback** (when the reservations module is enabled), **Waiter floor** and **Tables** (list and canvas), **Kitchen** and **Bar** displays, **Customers**, **Products**, **Catalog** (when the providers module is enabled), **Reports**, **Working plan**, **Inventory** (items, suppliers, purchase orders, stock, reports - admin), **Users**, **Contracts** (when permitted), **Settings** (admin). |
 | **Reservations** | Staff: list, create, edit, seat, finish, cancel at `/reservations`. **Client notes** (from the customer at booking) and **owner notes** (internal staff notes). **Client technical info** (IP, user-agent, browser fingerprint, screen size) is recorded for public bookings and visible to staff. **No-show**: mark no-shows and **send reminders** by email and/or **WhatsApp** (when Twilio is configured). Public: book at `/book/:tenantId`, view/cancel at `/reservation?token=...`. **Waiting list:** public join at `/waitlist/:tenantId` (linked from the book page); staff manage the queue on the Reservations waiting-list tab. Table status: available / reserved / occupied. Optional **LiveKit** voice/chat agent (tenant Settings toggle, default off; platform LiveKit + optional env allowlist) calls the same public book/cancel APIs - see [docs/0093-livekit-reservation-agents.md](docs/0093-livekit-reservation-agents.md). See [docs/0011-table-reservation-user-guide.md](docs/0011-table-reservation-user-guide.md). |
 | **Price display** | Settings → Taxes: show guest menu unit prices tax-inclusive (default) or tax-exclusive. Staff/receipt/courier payable totals stay aligned with server billed amounts. See [docs/0094-price-display-mode.md](docs/0094-price-display-mode.md). |
 | **Real-time** | WebSocket updates for order status; token-based WS auth (`/ws-token`). |
-| **i18n & currency** | Languages: English, Spanish, Catalan, German, French, Bulgarian, Chinese (Simplified), Hindi, Urdu (RTL). Files: `front/public/i18n/*.json`. Language picker in the admin sidebar and on the public menu. API: `?lang=es` (or another code) for localized messages. Per-tenant currency (EUR, USD, MXN, INR, CNY, TWD, and others). See [docs/0012-translation-implementation.md](docs/0012-translation-implementation.md). |
+| **i18n & currency** | Languages: English, Spanish, Catalan, German, French, Bulgarian, Arabic (RTL), Chinese (Simplified), **Hindi**, **Punjabi (Gurmukhi)**, Urdu (RTL), Japanese. Files: `front/public/i18n/*.json`. Language picker in the admin sidebar and on the public menu. API: `?lang=hi` / `Accept-Language: pa` for localized messages. Per-tenant currency (EUR, USD, MXN, INR, CNY, TWD, and others) and business timezone (`Asia/Kolkata`, `Europe/Madrid`, etc.). |
 | **Multi-tenant** | Isolated data per tenant; first user becomes owner; configurable roles (owner, admin, kitchen, bartender, waiter, receptionist, accountant, courier) and permissions (e.g. reservation read/write; accountant = reports only). |
 | **Restaurant groups** | Multi-location operators can **create**, **join**, or **leave** a restaurant group (Settings → Restaurant group) and optionally **share billing customers** and/or **product catalog** across sibling locations. See [docs/0054-restaurant-groups.md](docs/0054-restaurant-groups.md). |
 | **Satisfecho Delivery** | First-party delivery channel (not Glovo/Uber): staff **Delivery** tab on Orders, create/assign courier, public guest checkout at `/delivery/{tenantId}`. See [docs/0053-satisfecho-delivery-order-channel.md](docs/0053-satisfecho-delivery-order-channel.md). |
@@ -274,6 +274,25 @@ Migrations live in `back/migrations/` and run automatically on backend startup.
 - **New migration:** Use timestamped names, e.g. `back/migrations/YYYYMMDDHHMMSS_description.sql`. See `back/migrations/README.md`.
 
 Do not edit existing migration files; add a new migration to change schema.
+
+### Database backup and recovery
+
+Use the verified backup scripts in `scripts/` (never commit backups or `config.env`):
+
+- **Create compressed backup (`.dump` + `.sha256`):**
+  ```bash
+  ./scripts/backup-db.sh --verify
+  ```
+- **Verify an archive non-destructively (restores into a temporary DB and drops it on exit):**
+  ```bash
+  ./scripts/verify-backup.sh backups/satisfecho_pos_<timestamp>.dump
+  ```
+- **Restore into target DB (explicit confirmation flag required):**
+  ```bash
+  ./scripts/restore-db.sh backups/satisfecho_pos_<timestamp>.dump --yes
+  ```
+
+See [reports/DEPLOYMENT_VERIFICATION.md](reports/DEPLOYMENT_VERIFICATION.md) for dev vs production separation and network exposure checks.
 
 ### PostgreSQL: connecting from your machine
 

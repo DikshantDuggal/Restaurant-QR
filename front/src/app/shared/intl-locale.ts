@@ -24,6 +24,7 @@ export function intlLocaleFromTranslate(translate: TranslateService): string {
     ca: 'ca-ES',
     bg: 'bg-BG',
     hi: 'hi-IN',
+    pa: 'pa-IN',
     ur: 'ur-PK',
     ja: 'ja-JP',
   };

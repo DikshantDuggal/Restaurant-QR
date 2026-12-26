@@ -16,6 +16,7 @@ SUPPORTED_LANGUAGES = [
     "bg",  # Bulgarian
     "zh-CN",  # Chinese Simplified
     "hi",  # Hindi
+    "pa",  # Punjabi
     "ur",  # Urdu (RTL)
     "ja",  # Japanese
 ]

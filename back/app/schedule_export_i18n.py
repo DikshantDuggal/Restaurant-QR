@@ -117,6 +117,18 @@ _JA: dict[str, str] = {
     "tips_month": "チップ（月合計、セント）",
 }
 
+_PA: dict[str, str] = {
+    **_EN,
+    "sheet": "ਸ਼ਿਫ਼ਟ",
+    "date": "ਤਾਰੀਖ਼",
+    "start_time": "ਸ਼ੁਰੂ",
+    "end_time": "ਸਮਾਪਤੀ",
+    "label": "ਲੇਬਲ",
+    "employee": "ਕਰਮਚਾਰੀ",
+    "role": "ਭੂਮਿਕਾ",
+    "tips_month": "ਟਿੱਪ (ਮਹੀਨੇ ਦਾ ਕੁੱਲ, ਪੈਸੇ)",
+}
+
 _LABELS: dict[str, dict[str, str]] = {
     "en": _EN,
     "es": _ES,
@@ -126,6 +138,7 @@ _LABELS: dict[str, dict[str, str]] = {
     "bg": _BG,
     "zh-CN": _ZH,
     "hi": _HI,
+    "pa": _PA,
     "ur": _UR,
     "ja": _JA,
 }
@@ -242,6 +255,18 @@ _PVA_HI: dict[str, str] = {
     "scope_all": "सभी कर्मचारी",
 }
 
+_PVA_PA: dict[str, str] = {
+    **_PVA_EN,
+    "sheet": "ਯੋਜਨਾ ਬਨਾਮ ਦਰਜ ਸਮਾਂ",
+    "date": "ਤਾਰੀਖ਼",
+    "staff": "ਸਟਾਫ਼",
+    "planned": "ਯੋਜਨਾਬੱਧ",
+    "clocked": "ਦਰਜ ਸਮਾਂ",
+    "variance": "ਫ਼ਰਕ",
+    "totals": "ਕੁੱਲ",
+    "scope_all": "ਸਾਰਾ ਸਟਾਫ਼",
+}
+
 _PVA_UR: dict[str, str] = {
     **_PVA_EN,
     "sheet": "منصوبہ بمقابلہ کلاک شدہ",
@@ -275,6 +300,7 @@ _PVA_LABELS: dict[str, dict[str, str]] = {
     "bg": _PVA_BG,
     "zh-CN": _PVA_ZH,
     "hi": _PVA_HI,
+    "pa": _PVA_PA,
     "ur": _PVA_UR,
     "ja": _PVA_JA,
 }

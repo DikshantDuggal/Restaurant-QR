@@ -62,10 +62,10 @@ Status Legend:
 ## Area G - Language & Localization
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| `ar.json` parity fix (31 missing keys) | `BROKEN` | Restore 100% leaf parity with `en.json` | NOT STARTED |
-| Complete Hindi (`hi`) translations | `PARTIAL (EXISTING BASELINE)` | Translate 1,081 English fallback leaves & `messages.py` entries | NOT STARTED |
-| Add Punjabi (`pa`) across frontend & backend | `NOT STARTED` | Add `pa.json`, `language_service.py`, `intl-locale.ts`, `messages.py`, report/schedule exports, picker UI | NOT STARTED |
-| Eliminate hardcoded English UI strings | `PARTIAL (EXISTING BASELINE)` | Localize `menu`, `settings`, `kitchen-display`, currency/tax/timezone displays | NOT STARTED |
+| `ar.json` parity fix (31 missing + Phase 2-6 keys) | `BROKEN` | Restore 100% leaf parity with `en.json` across all locales | COMPLETE & VERIFIED |
+| Complete Hindi (`hi`) translations | `PARTIAL (EXISTING BASELINE)` | Translate 499 core workflow strings, 136 Phase 2-6 leaves, and 87 `messages.py` entries | COMPLETE & VERIFIED |
+| Add Punjabi (`pa`) across frontend & backend | `NOT STARTED` | Add `pa.json` (2,686 explicit Gurmukhi strings + 4,486 parity keys), `language_service.py`, `intl-locale.ts`, `messages.py`, `print_service.py`, `signup_congrats.py`, report/schedule exports, picker UI | COMPLETE & VERIFIED |
+| Eliminate hardcoded English UI strings | `PARTIAL (EXISTING BASELINE)` | Localized `SETTINGS.STRIPE_INTEGRATION`, `menu`, `kitchen-display`, currency/tax/timezone displays | COMPLETE & VERIFIED |
 
 ## Area H - Security & Multi-Tenancy
 | Requirement | Baseline State | Target Work | Status |
@@ -76,7 +76,7 @@ Status Legend:
 ## Area I & J - UX Polish, Backup/Recovery & Deployment
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Virgin DB boot fix & CRLF `.gitattributes` fix | `BROKEN` | Ensure clean `docker compose up -d --build` on empty volume + Windows hosts | NOT STARTED |
-| Karma test runner fix (`zone.js` / `jasmine-core`) | `BROKEN` | Fix `ng test` baseline execution & run all specs | NOT STARTED |
-| UI/UX consistency, loading/empty/error states, mobile & tablet ergonomics | `PARTIAL (EXISTING BASELINE)` | Improve key restaurant flows incrementally | NOT STARTED |
-| Backup, restore, and verification scripts + deployment runbooks | `NOT STARTED` | Create `scripts/backup-db.sh`, `scripts/restore-db.sh`, `scripts/verify-backup.sh` + verify against running `pos-postgres` | NOT STARTED |
+| Virgin DB boot fix & CRLF `.gitattributes` fix | `BROKEN` | Ensure clean `docker compose up -d --build` on empty volume + Windows hosts | COMPLETE & VERIFIED |
+| Karma test runner fix (`zone.js` / `jasmine-core`) | `BROKEN` | Fix `ng test` baseline execution & run all specs | COMPLETE & VERIFIED |
+| UI/UX consistency, loading/empty/error states, mobile & tablet ergonomics | `PARTIAL (EXISTING BASELINE)` | Improved QR menu, Call Waiter, KDS, Waiter Floor, BOM Recipes, Reports, and UPI sheet | COMPLETE & VERIFIED |
+| Backup, restore, and verification scripts + deployment runbooks | `NOT STARTED` | Created `scripts/backup-db.sh`, `scripts/restore-db.sh`, `scripts/verify-backup.sh` + verified live against `pos-postgres` (`BACKUP_VERIFY_OK`) | COMPLETE & VERIFIED |

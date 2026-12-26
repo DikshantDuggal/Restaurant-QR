@@ -180,6 +180,23 @@ DEFAULT_TEMPLATES: dict[str, dict[str, str]] = {
             "<p>स्वागत है,<br>Satisfecho टीम</p>"
         ),
     },
+    "pa": {
+        "subject": "Satisfecho ਵਿੱਚ ਤੁਹਾਡਾ ਸੁਆਗਤ ਹੈ, {{restaurant_name}}",
+        "body_html": (
+            "<p>ਸਤ ਸ੍ਰੀ ਅਕਾਲ {{owner_name}},</p>"
+            "<p><strong>{{restaurant_name}}</strong> ਨੂੰ Satisfecho ਨਾਲ ਜੋੜਨ ਲਈ ਵਧਾਈਆਂ। "
+            "ਦੋ ਦਿਨ ਬਾਅਦ ਸੈੱਟਅੱਪ ਪੂਰਾ ਕਰਨ ਦਾ ਇਹ ਵਧੀਆ ਸਮਾਂ ਹੈ।</p>"
+            "<p>ਜ਼ਿਆਦਾਤਰ ਰੈਸਟੋਰੈਂਟਾਂ ਲਈ ਇਹ ਅਗਲੇ ਕਦਮ ਮਦਦਗਾਰ ਹੁੰਦੇ ਹਨ:</p>"
+            "<ul>"
+            "<li>ਮੀਨੂ ਆਈਟਮਾਂ ਅਤੇ ਕੀਮਤਾਂ ਸ਼ਾਮਲ ਕਰੋ</li>"
+            "<li>ਮੇਜ਼, ਟੇਕਅਵੇ ਜਾਂ ਡਿਲੀਵਰੀ ਸੈੱਟ ਕਰੋ</li>"
+            "<li>ਮਹਿਮਾਨਾਂ ਨਾਲ QR ਮੀਨੂ ਸਾਂਝਾ ਕਰੋ</li>"
+            "</ul>"
+            "<p>ਕਿਸੇ ਵੀ ਵੇਲੇ ਸਾਈਨ ਇਨ ਕਰੋ: <a href=\"{{login_url}}\">{{login_url}}</a></p>"
+            "<p>ਮਦਦ ਲਈ ਸਟਾਫ਼ ਐਪ ਵਿੱਚ <strong>Need help?</strong> ਖੋਲ੍ਹੋ। ਸਾਨੂੰ ਖੁਸ਼ੀ ਹੈ ਕਿ ਤੁਸੀਂ ਸਾਡੇ ਨਾਲ ਹੋ।</p>"
+            "<p>ਸੁਆਗਤ ਹੈ,<br>Satisfecho ਟੀਮ</p>"
+        ),
+    },
     "ur": {
         "subject": "Satisfecho میں خوش آمدید، {{restaurant_name}}",
         "body_html": (

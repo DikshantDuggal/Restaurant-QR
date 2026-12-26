@@ -2169,7 +2169,7 @@ import {
                   
                   <div class="divider"></div>
                   
-                  <h3>Stripe Integration</h3>
+                  <h3>{{ 'SETTINGS.STRIPE_INTEGRATION' | translate }}</h3>
                   <div class="form-group">
                     <label>{{ 'SETTINGS.STRIPE_PUBLISHABLE_KEY' | translate }}</label>
                     <input type="text" [(ngModel)]="formData.stripe_publishable_key" name="stripe_publishable_key" class="code-input" />
