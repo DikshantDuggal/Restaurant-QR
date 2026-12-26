@@ -4,20 +4,19 @@
 **Target Handover Remote:** `https://github.com/DikshantDuggal/Restaurant-QR`  
 **License:** GNU AGPL-3.0 (`LICENSE`)  
 **Release Audit Date:** 2026-12-26  
-**Latest Verified Full-Suite Backend Commit:** `57f7ab832` (`1009 passed, 4 skipped`)  
-**Latest Code Head Commit:** `7ff23411a` (`332605891` frontend contrast fix, `7ff23411a` shared-cart Redis lock)
+**Final Verified Code Commit:** `f0c9394cc` (`development` & `main` pushed cleanly)
 
 ---
 
 ## 1. Executive Release Summary
 
-All seven roadmap phases (Phases 1-7), Feature Areas A-J, and post-audit hardening fixes (`57f7ab832`, `332605891`, `7ff23411a`) have been audited, implemented, and tested on the existing Angular `22.3.4` / FastAPI / SQLModel / PostgreSQL 18 / Redis 7 / `ws-bridge` / HAProxy Docker Compose stack without deleting existing migrations, discarding working functionality, or introducing mandatory paid dependencies.
+All seven roadmap phases (Phases 1-7), Feature Areas A-J, post-audit security fixes (`57f7ab832`, `332605891`, `7ff23411a`), and final production/performance hardening (`f0c9394cc`) have been implemented and verified end to end on the existing Angular `22.3.4` / FastAPI / SQLModel / PostgreSQL 18 / Redis 7 / `ws-bridge` / HAProxy Docker Compose stack without deleting existing migrations, discarding working features, or adding mandatory paid subscriptions.
 
-Overall production verdict is **READY WITH LIMITATIONS** (see [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)): core restaurant POS, QR ordering, Call Waiter, Kitchen/Bar routing with live WebSocket recovery, Waiter Floor transfers, transactional recipe inventory, timezone analytics, Manual UPI QR / optional gateways, Hindi/Punjabi localization, security hardening, and verified database backups operate reliably, while a final post-`7ff23411a` full Pytest pass and E2E workflow `#36` Punjabi / 5-viewport responsive sweep remain queued as next actions per user priority to deliver the handover PDFs first.
+Final production verdict is **READY** for self-hosted Docker deployment (see [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for operator-supplied DNS/TLS/SMTP/secrets prerequisites and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for non-blocking warnings).
 
 ---
 
-## 2. Phase & Hardening Commit Record
+## 2. Complete Commit Ledger
 
 | Commit | Scope Delivered |
 |---|---|
@@ -31,22 +30,22 @@ Overall production verdict is **READY WITH LIMITATIONS** (see [PRODUCTION_READIN
 | `57f7ab832` | Hardening: Unified active-item filter `_active_non_removed_items()` (`BUG-012`), encrypted legacy Stripe/Revolut/fiscal columns (`SEC-004`, `20261226100000`), per-table SlowAPI assistance throttling (`SEC-006`) |
 | `332605891` | UI/A11y: Fixed default white-on-light contrast bug on QR guest menu headings and empty states (`BUG-017`) |
 | `7ff23411a` | Cart Concurrency: Added per-table thread + distributed Redis lock serialization to `table_cart.py` (`BUG-018`) |
+| `f0c9394cc` | Final Production & Scale Hardening: `batch_list_order_financials` + `group_labels_by_id` in `list_orders()` (`BUG-019`), `pg_advisory_lock` startup migrations, multi-worker prod Uvicorn (`--workers ${UVICORN_WORKERS:-2}`), Docker healthchecks across all 6 services, and Angular auth/guard unit specs |
 
 ---
 
-## 3. Verification Summary
+## 3. Final Post-Edit Verification Summary (`f0c9394cc`)
 
-| Verification Layer | Commit Tested | Latest Observed Result |
-|---|---|---|
-| Full Backend Pytest Suite | `57f7ab832` | **`1009 passed, 4 skipped, 256 warnings`** (skips: 3 host-mount `scripts/print-agent` tests, 1 unconfigured Twilio SMS test) |
-| Targeted Cart Concurrency Pytest | `7ff23411a` | **`7 passed`** (incl. 8-thread `test_concurrent_add_items_preserves_all_lines`) |
-| WebSocket Bridge Tests | `57f7ab832` | **`6 passed`** (`OK`) |
-| Angular Karma Unit Suite | `332605891` | **`TOTAL: 62 SUCCESS`** |
-| Angular Production/SSR Build | `332605891` | Exit `0` (bundle budget `542.64 kB` vs `500 kB` & `NG8113` warnings noted) |
-| Localization & Pin Gates | `332605891` | `4,486` leaves in `en.json` with `0` missing across 11 locales; `35` exact-pinned npm deps |
-| Virgin DB Init & Backup Verify | `57f7ab832` | `pos_virgin_check`: `185\|20261226100000` (`VIRGIN_TABLES_OK`); `BACKUP_VERIFY_OK migrations=185` |
-| Concurrency & Load Benchmarks | `57f7ab832` | `12/12` guest orders, `6` ok / `4` rejected stock limit (`0.0 kg`), `1` ok / `3` `409` KDS race, `8/8` webhooks -> `1` payment leg |
-| Live Browser E2E (Edge + Docker) | `7ff23411a` | Workflows `#1` through `#35` passed live (incl. live `docker restart pos-ws-bridge` recovery `#17` & wastage UI); stopped at `#36` Punjabi language selector (`CLEANUP_OK`) |
+| Verification Layer | Latest Observed Result |
+|---|---|
+| Full Backend Pytest Suite (`pytest /app/tests`) | **`1011 passed, 4 skipped, 256 warnings in 343.99s`** (skips: 3 unmounted `scripts/print-agent` host tests, 1 unset Twilio SMS test) |
+| WebSocket Bridge Tests (`test_secret_key.py`, `test_ws_auth.py`) | **`6 passed`** (`0.013s`) |
+| Angular Karma Unit Suite (`ng test`) | **`TOTAL: 68 SUCCESS`** (incl. `auth.guards.spec.ts` and `auth-components.spec.ts`) |
+| Angular Production/SSR Build (`ng build`) | Exit `0` (bundle budget `542.64 kB` vs `500 kB` & `NG8113` warnings noted) |
+| Localization & Pin Gates | `4,486` leaves in `en.json` with `0` missing across all `11` non-English locales; `35` exact-pinned npm deps |
+| Container Health & Virgin DB Init | All `6/6` Docker containers `(healthy)`; `VIRGIN_DB_OK 185\|20261226100000`; `BACKUP_VERIFY_OK migrations=185` (SHA-256 `OK`) |
+| Concurrency & Scale Benchmarks | `12/12` orders (`p50 814 ms`), `6` ok / `4` rejected stock limit (`0.0 kg`), `1` ok / `3` `409` KDS (`p50 142.7 ms`), `8/8` webhooks -> `1` leg (`p50 298 ms`), `12/12` `/orders` **`p50 321.7 ms` / `max 661.8 ms`** (improved from `6,295.7 ms`) |
+| Live Browser E2E + Responsive Matrix (`Edge` + `Docker`) | **`WORKFLOWS_PASSED: 37 / 37`**, `HTTP_5XX: 0`, **`OVERFLOW_ROUTES: []`** (`20/20` viewport/route checks `0px` overflow across `360px-1440px`), `CLEANUP_OK` (`0` leftover test tenants) |
 
 ---
 
