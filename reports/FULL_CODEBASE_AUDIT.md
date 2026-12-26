@@ -2,7 +2,8 @@
 
 **Repository:** `https://github.com/satisfecho/pos` (`development` branch, base commit from `origin/development`)  
 **License:** GNU AGPL-3.0 (`LICENSE`)  
-**Audit Date:** 2026-12-25  
+**Audit Date:** 2026-12-25 (Baseline Snapshot)  
+**Post-Audit Remediation Reference:** All Phases 1-7 and hardening fixes (`57f7ab832`, `332605891`, `7ff23411a`) are tracked in [BUG_TRACKER.md](BUG_TRACKER.md), [SECURITY_AUDIT.md](SECURITY_AUDIT.md), [ARCHITECTURE_CHANGES.md](ARCHITECTURE_CHANGES.md), [TEST_RESULTS.md](TEST_RESULTS.md), and [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md).  
 **Reference Material Inspected:**
 - Repository source, Docker configuration, migrations (`back/migrations/`, 180 `.sql` files), backend tests (`back/tests/`, 176 `test_*.py` modules, 990 tests collected), frontend specs (`front/src/**/*.spec.ts`, 9 spec files).
 - Google Drive reference document (`Restaurant QR Playbook - beingomni v2.pdf`, 26 pages, Threehumps Labs Pvt. Ltd.) downloaded and inspected in full.

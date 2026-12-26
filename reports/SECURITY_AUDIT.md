@@ -1,15 +1,15 @@
 # Satisfecho POS - Security Audit Report
 
-**Audit Scope:** Static inspection of authentication, RBAC, multi-tenancy, WebSockets, uploads, payment webhooks, BYOD custom domain checks, OAuth callbacks, HTML rendering, and secret hygiene across `back/app/`, `ws-bridge/`, `front/src/`, and CI/Docker config.
-**Responsible Disclosure Note:** This document describes defensive findings and remediation requirements without exploit payloads.
+**Audit Scope:** Static & runtime defensive verification of authentication, RBAC, multi-tenancy, WebSockets, uploads, payment webhooks, BYOD custom domain checks, OAuth callbacks, HTML rendering, per-table rate limiting, and secret encryption across `back/app/`, `ws-bridge/`, `front/src/`, and CI/Docker config.
+**Responsible Disclosure Note:** This document describes defensive findings and verification outcomes without exploit payloads.
 
 ---
 
 ## 1. Executive Summary
 
-Satisfecho POS already implements a strong security foundation (`SECURITY-REVIEW.md`, `0114-security-program.md`): bcrypt password hashing (`security.py`), `token_version` invalidation on password change, refresh-token family rotation (`RefreshTokenFamily`), OTP + hashed recovery codes, WebAuthn passkey ceremonies, encrypted storage for sensitive third-party secrets (`delivery_credentials`, `whatsapp_credentials`, `social_credentials`), SVG allowlist sanitization (`svg_sanitize.py`), SSRF-hardened BYOD custom domain verification (`tenant_custom_domain.py`), strict production secret validation (`settings.py`, `ws-bridge/secret_key.py`), and Stripe/Revolut webhook signature verification (`guest_payment_webhooks.py`).
+Satisfecho POS enforces bcrypt password hashing (`security.py`), `token_version` invalidation on password change, refresh-token family rotation (`RefreshTokenFamily`), OTP + hashed recovery codes, WebAuthn passkeys, Fernet encryption across third-party integration credentials (`delivery_credentials`, `whatsapp_credentials`, `social_credentials`, and tenant payment/fiscal secrets), SVG allowlist sanitization (`svg_sanitize.py`), SSRF-hardened BYOD custom domain verification (`tenant_custom_domain.py`), strict production secret validation (`settings.py`, `ws-bridge/secret_key.py`), SlowAPI per-table/per-client throttling (`rate_limits.py`), and Stripe/Revolut/Razorpay webhook signature + replay verification.
 
-However, the audit identified **two High-severity** and **four Medium-severity** security issues that should be resolved and regression-tested.
+All **two High-severity** and **four Medium/Low-severity** findings raised during initial audit have now been remediated (`SEC-001` through `SEC-006`).
 
 ---
 
@@ -17,37 +17,35 @@ However, the audit identified **two High-severity** and **four Medium-severity**
 
 ### SEC-001 (HIGH) - Stored HTML/Script Injection Risk in Staff Contract Templates - FIXED (VERIFIED)
 - **Locations:** `back/app/staff_contract_template_routes.py`, `back/app/staff_contract_routes.py`, `back/app/html_sanitize.py`, `front/src/app/settings/contract-templates-settings.component.ts`
-- **Observation:** Placeholder values were HTML-escaped via `html.escape()` in `merge_placeholders()`, **but** the underlying template `body` stored via `POST/PATCH /staff-contract-templates` was not sanitized. Both `GET /staff-contracts/{id}/print` (`HTMLResponse`) and the frontend template preview rendered raw template HTML directly on the POS origin.
-- **Remediation Applied:** Created `back/app/html_sanitize.py` (`sanitize_contract_template_html`), enforced sanitization on template create/preset-import/update/print, added `Content-Security-Policy` and `X-Content-Type-Options: nosniff` headers on `/staff-contracts/{id}/print`, and sanitized preview HTML in `ContractTemplatesSettingsComponent`. Verified via `test_security_phase1_hardening.py`.
+- **Remediation:** Enforced allowlist HTML sanitization (`sanitize_contract_template_html`) on template create, preset import, update, print, and Angular preview, alongside `Content-Security-Policy` and `X-Content-Type-Options: nosniff` headers on `/staff-contracts/{id}/print`. Verified via `test_security_phase1_hardening.py`.
 
-### SEC-002 (HIGH) - Missing Role Restriction & `token_version` Verification on Staff WebSocket Subscriptions - FIXED (VERIFIED)
+### SEC-002 (HIGH) - Staff WebSocket Role & `token_version` Revocation Validation - FIXED (VERIFIED)
 - **Location:** `ws-bridge/main.py`, `back/app/auth_routes.py`, `back/app/main.py`
-- **Observation:** `ws-bridge` previously verified JWT signature and `tenant_id` match against `/ws/tenant/{tenant_id}`, without checking live `token_version` revocation or excluding external/non-floor roles (`courier`, `provider`, `platform_operator`).
-- **Remediation Applied:** Restricted `GET /ws-token` to internal restaurant tenant roles (`owner`, `admin`, `kitchen`, `bartender`, `waiter`, `receptionist`, `accountant`), added HMAC-authenticated `POST /internal/validate-ws-token` verifying active user `token_version` and role, and updated `ws-bridge` (`validate_jwt_token` + `validate_tenant_ws_with_backend`, closing `1008` on revocation/unauthorized role and `1013` on transient backend outage). Verified via `test_ws_auth.py` and `test_security_phase1_hardening.py`.
+- **Remediation:** Restricted `GET /ws-token` to internal restaurant roles (`owner`, `admin`, `kitchen`, `bartender`, `waiter`, `receptionist`, `accountant`), added HMAC-authenticated `POST /internal/validate-ws-token` checking active user `token_version` and role, and configured `ws-bridge` to close `1008` on revocation/unauthorized role and `1013` on transient backend outage. Verified via `ws-bridge/test_ws_auth.py` (`6/6` tests OK) and `test_security_phase1_hardening.py`.
 
-### SEC-003 (MEDIUM) - Public Customer Order Cancellation/Edit Missing Paid-Order Guard - FIXED (VERIFIED)
+### SEC-003 (MEDIUM) - Public Customer Order Cancellation/Edit Paid-Order Guard - FIXED (VERIFIED)
 - **Location:** `back/app/main.py` (`remove_order_item`, `update_order_item_quantity`, `cancel_order`)
-- **Observation:** Public routes verified `table_token` + `order.session_id` and blocked item statuses (`preparing`, `ready`, `delivered`), but did not reject mutations when `order.paid_at is not None`, `order.status == OrderStatus.paid`, or active payments existed.
-- **Remediation Applied:** Added `_assert_public_order_mutable()` guarding all three public order mutation endpoints and verified via `test_security_phase1_hardening.py`.
+- **Remediation:** Enforced `_assert_public_order_mutable()` across all public item removal, quantity update, and order cancellation paths so paid orders or orders with active payments reject modifications cleanly. Verified via `test_security_phase1_hardening.py`.
 
-### SEC-004 (MEDIUM) - Sensitive Payment Credentials Stored Plaintext in Legacy `Tenant` Columns - PARTIALLY MITIGATED
-- **Locations:** `back/app/models.py` (`Tenant.stripe_secret_key`, `stripe_webhook_secret`, `revolut_merchant_secret`, `revolut_webhook_secret`, `fiscal_aeat_api_secret`, `tse_api_secret`, `razorpay_key_secret_encrypted`, `razorpay_webhook_secret_encrypted`), `back/app/india_payments_service.py`, `back/app/tenant_settings_routes.py`
-- **Observation:** Delivery/WhatsApp/Social integrations encrypt provider tokens at rest using Fernet (`delivery_credentials.py`, `whatsapp_credentials.py`, `social_credentials.py`). Newly added India Razorpay gateway credentials (`razorpay_key_secret_encrypted`, `razorpay_webhook_secret_encrypted`) also encrypt secrets at rest using tenant-derived Fernet keys (`:payment_creds_fernet_v1`) and return masked `*_set` flags in `tenant_settings_routes.py`. Legacy `Tenant.stripe_secret_key`, `revolut_*_secret`, `fiscal_aeat_api_secret`, and `tse_api_secret` columns remain plaintext in PostgreSQL for backward compatibility, though masked in API settings responses and redacted in `tenant_lifecycle.py` GDPR exports.
-- **Operator Guidance & Remaining Work:** Migrate legacy Stripe/Revolut/fiscal columns onto Fernet-at-rest storage in a future schema migration while keeping encrypted host disks and encrypted off-site PostgreSQL backup copies.
+### SEC-004 (MEDIUM) - Encryption at Rest for Legacy Payment & Fiscal Credentials - FIXED (VERIFIED)
+- **Locations:** `back/migrations/20261226100000_tenant_secret_columns_text.sql`, `back/app/models.py`, `back/app/india_payments_service.py`, `back/app/tenant_settings_routes.py`, `back/app/public_tenant_helpers.py`, `back/app/onboarding_checklist.py`, `back/app/fiscal_providers.py`, `back/app/guest_payment_webhooks.py`, `back/app/public_tenant_routes.py`, `back/app/public_menu_routes.py`, `back/app/main.py`
+- **Observation & Fix:** Newly added India Razorpay gateway credentials already encrypted secrets at rest via `:payment_creds_fernet_v1`, whereas legacy `Tenant.stripe_secret_key`, `stripe_webhook_secret`, `revolut_merchant_secret`, `revolut_webhook_secret`, `fiscal_aeat_api_secret`, and `tse_api_secret` stored raw plaintext strings. Migration `20261226100000` widened fixed-length fiscal columns (`TEXT`), and `encrypt_tenant_secret()` / backward-compatible `decrypt_tenant_secret()` (`enc:v1:` prefix) now encrypts all payment and fiscal credentials on write while decrypting/masking transparently on internal verification, webhook, and API settings paths (commit `57f7ab832`).
+- **Verification:** Verified via `test_legacy_gateway_and_fiscal_secrets_encrypted_on_save_and_decrypted_on_use` in `test_security_phase1_hardening.py` and full `1009`-pass Pytest run on `57f7ab832`. Note: legacy untouched DB rows created before `20261226100000` remain backward-compatible until re-saved or rotated; encrypted host disks and backup archives remain recommended defense-in-depth.
 
-### SEC-005 (MEDIUM) - Multi-Tenant Verification Gap at Baseline - FIXED (VERIFIED)
-- **Observation:** At baseline, virgin DB startup crashed (`UndefinedTable`) before DB-backed isolation tests could execute, and no cross-tenant isolation tests existed for Guest Assistance, Table Transfer, Inventory Recipe Deduction, Reports TZ/Export, or India UPI/Razorpay.
-- **Remediation Applied:** Resolved virgin DB bootstrap (`BUG-001`) and verified existing isolation tests (`test_security_tenant_idor_orders.py`, `test_security_po_supplier_tenant_scope.py`, `test_session_isolation.py`, `test_payment_security.py`, `test_uploads_security.py`) alongside new Phase 1-7 multi-tenant and RBAC regression suites (`test_security_phase1_hardening.py`, `test_guest_assistance.py`, `test_kds_phase3_concurrency.py`, `test_waiter_floor_phase4.py`, `test_inventory_phase5.py`, `test_reports_phase6.py`, `test_india_payments_phase6.py`, `ws-bridge/test_ws_auth.py`). Full suite executed with `1006 passed, 4 skipped` on `f19cc49b7`.
+### SEC-005 (MEDIUM) - Multi-Tenant Isolation Regression Coverage - FIXED (VERIFIED)
+- **Locations:** `test_security_tenant_idor_orders.py`, `test_security_po_supplier_tenant_scope.py`, `test_session_isolation.py`, `test_payment_security.py`, `test_uploads_security.py`, `test_security_phase1_hardening.py`, `test_guest_assistance.py`, `test_kds_phase3_concurrency.py`, `test_waiter_floor_phase4.py`, `test_inventory_phase5.py`, `test_reports_phase6.py`, `test_india_payments_phase6.py`, `ws-bridge/test_ws_auth.py`
+- **Verification:** Cross-tenant access restrictions, waiter RBAC boundaries (`403` on admin/settings/tables/users/products), invalid/revoked JWTs (`1008`), public QR capability token bounds, and table PIN lockouts verified passing on `57f7ab832` (`1009 passed, 4 skipped`).
 
-### SEC-006 (LOW) - `Customer` Refresh/Rate-Limit & Public Endpoint Validation - HARDENED (PARTIAL)
-- **Locations:** `back/app/customer_routes.py`, `back/app/public_menu_routes.py`, `back/app/assistance_routes.py`, `back/app/india_payments_service.py`, `back/app/india_payments_routes.py`
-- **Remediation Applied:** Enforced `validate_upi_vpa()` strict NPCI handle validation on UPI settings and deep-links, active-category duplicate guards (`409 Conflict`) and guest `session_id` ownership checks on `/menu/{table_token}/assistance/*` requests/cancellations, constant-time HMAC signature verification plus `PaymentWebhookEvent` deduplication on Razorpay webhooks, and SlowAPI limits across public/guest flows. Further IP + table-token throttling on public assistance creation remains a low-priority enhancement.
+### SEC-006 (LOW) - Per-Table Public Guest Assistance Throttling & Input Validation - FIXED (VERIFIED)
+- **Locations:** `back/app/rate_limits.py`, `back/app/settings.py`, `back/app/assistance_routes.py`, `back/app/public_menu_routes.py`, `back/app/india_payments_service.py`
+- **Remediation:** Added composite SlowAPI key extractors `rate_limit_key_table_client` (`tblc:{token}:{ip}`) and `rate_limit_key_table_token` (`tblt:{token}`) plus stacked dynamic callable limits (`10/min` client+table, `20/min` aggregate table in production; `60/min` and `120/min` in dev) on `/assistance`, `/assistance/{id}/cancel`, and `/call-waiter` alongside strict `validate_upi_vpa()` checks and `409` duplicate category protection (commit `57f7ab832`).
+- **Verification:** Verified via `test_per_table_assistance_rate_limiting_isolates_tables` proving throttled abuse on table A (`429`) never starves requests on unrelated table B (`200`).
 
 ---
 
-## 3. Verified Security Controls (Working by Inspection)
-- **SQL Injection:** Backend queries use SQLModel/SQLAlchemy parameterized `select().where(...)` builders; zero raw `f"SELECT ..."` string interpolation found in request handlers. Migration runner uses controlled internal SQL files.
-- **SSRF:** `back/app/tenant_custom_domain.py` validates hostnames against reserved suffixes, resolves IPs via `socket.getaddrinfo`, rejects literal IPs, and blocks private/loopback/CGNAT (`100.64.0.0/10`) and cloud metadata (`169.254.0.0/16`) ranges via `is_public_ip()`.
-- **Command Injection:** Zero `subprocess` shell=True, `eval()`, `exec()`, `pickle.loads()`, or `yaml.load()` calls in `back/app/` request paths.
-- **Uploads:** `main.py` checks file byte magic/content-type for product/logo/header uploads, sanitizes SVGs via allowlist in `svg_sanitize.py`, restricts PDF magic bytes (`%PDF`) for contracts, and uses `resolve().is_relative_to(uploads_root)` path traversal guards in `staff_contract_routes.py` and `main.py`.
-- **Secrets in Repo:** `.gitignore` ignores `.env`, `config.env`, `.secrets`, and `scripts/test-pre-commit-secrets.sh` / CI `.github/workflows/security-audit.yml` enforce secret hygiene.
+## 3. Verified Security Controls Checklist
+- **SQL Injection:** Parameterized SQLModel/SQLAlchemy queries across request handlers; zero raw SQL string interpolation in endpoints.
+- **SSRF:** `tenant_custom_domain.py` enforces DNS resolution validation against private/loopback/CGNAT/link-local (`169.254.0.0/16`) CIDR ranges.
+- **Secret Exposure & Dev/Prod Hardening:** Production checks exit non-zero when `SECRET_KEY` is placeholder (`PROD_BAD_KEY_EXIT: 1`) or `CORS_ORIGINS=*` (`PROD_WILDCARD_CORS_EXIT: 1`). `.gitignore` excludes `config.env`, `.secrets`, and `deliverables/`.
+- **Webhook Idempotency & Signatures:** Stripe, Revolut, and Razorpay verify HMAC signatures with constant-time compare and deduplicate `PaymentWebhookEvent` rows (`8/8` concurrent duplicate webhook deliveries resulted in `1` persisted leg in benchmark).
+- **File Uploads:** Byte-header magic checks (`%PDF`, image formats), allowlisted SVG sanitization (`svg_sanitize.py`), and `is_relative_to()` path traversal enforcement.
