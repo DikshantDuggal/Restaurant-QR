@@ -317,3 +317,129 @@ class TestPhase1SecurityHardening(PgClientTestCase):
             params={"table_token": self.table_a.token},
         )
         self.assertEqual(r_rev_paid.status_code, 400)
+
+    # ---- SEC-004: Encrypted At-Rest Gateway & Fiscal Secrets + Legacy Compatibility ----
+
+    def test_legacy_gateway_and_fiscal_secrets_encrypted_on_save_and_decrypted_on_use(self) -> None:
+        from app.guest_payment_webhooks import resolve_guest_webhook_secret
+        from app.india_payments_service import ENC_V1_PREFIX, decrypt_tenant_secret
+
+        headers = _staff_headers(self.owner_a)
+        r_put = self.client.put(
+            "/tenant/settings",
+            headers=headers,
+            json={
+                "stripe_secret_key": "sk_live_alpha_1234567890",
+                "stripe_webhook_secret": "whsec_alpha_1234567890",
+                "revolut_merchant_secret": "rev_live_alpha_123456",
+                "revolut_webhook_secret": "wsk_rev_alpha_123456",
+                "fiscal_aeat_api_secret": "aeat_secret_value_01",
+                "tse_api_secret": "tse_secret_value_02",
+            },
+        )
+        self.assertEqual(r_put.status_code, 200, r_put.text)
+
+        self.session.expire_all()
+        fresh = self.session.get(models.Tenant, self.tenant_a.id)
+        assert fresh is not None
+        for col, expected_plain in (
+            ("stripe_secret_key", "sk_live_alpha_1234567890"),
+            ("stripe_webhook_secret", "whsec_alpha_1234567890"),
+            ("revolut_merchant_secret", "rev_live_alpha_123456"),
+            ("revolut_webhook_secret", "wsk_rev_alpha_123456"),
+            ("fiscal_aeat_api_secret", "aeat_secret_value_01"),
+            ("tse_api_secret", "tse_secret_value_02"),
+        ):
+            raw_db_val = getattr(fresh, col)
+            self.assertIsNotNone(raw_db_val)
+            self.assertTrue(raw_db_val.startswith(ENC_V1_PREFIX), f"{col} not encrypted: {raw_db_val}")
+            self.assertNotIn(expected_plain, raw_db_val)
+            self.assertEqual(decrypt_tenant_secret(raw_db_val), expected_plain)
+
+        self.assertEqual(
+            resolve_guest_webhook_secret(fresh, provider="stripe"),
+            "whsec_alpha_1234567890",
+        )
+        self.assertEqual(
+            resolve_guest_webhook_secret(fresh, provider="revolut"),
+            "wsk_rev_alpha_123456",
+        )
+
+        # Settings API masks decrypted secret rather than exposing ciphertext prefix
+        r_get = self.client.get("/tenant/settings", headers=headers)
+        self.assertEqual(r_get.status_code, 200, r_get.text)
+        body = r_get.json()
+        self.assertTrue(str(body.get("stripe_secret_key", "")).startswith("sk_live..."))
+        self.assertNotIn(ENC_V1_PREFIX, str(body))
+
+        # Legacy plaintext column values remain backward-compatible on read
+        self.tenant_b.revolut_webhook_secret = "wsk_legacy_plain_b"
+        self.session.add(self.tenant_b)
+        self.session.commit()
+        self.assertEqual(
+            resolve_guest_webhook_secret(self.tenant_b, provider="revolut"),
+            "wsk_legacy_plain_b",
+        )
+
+    # ---- BUG-012: Unified Active-Item Filter Excluding Staff-Cancelled Lines ----
+
+    def test_active_order_item_filtering_excludes_staff_cancelled_from_guest_totals(self) -> None:
+        headers = _staff_headers(self.owner_a)
+        order = models.Order(
+            tenant_id=self.tenant_a.id,
+            table_id=self.table_a.id,
+            session_id="bug012-sess",
+            status=models.OrderStatus.pending,
+            total_cents=4500,
+        )
+        self.session.add(order)
+        self.session.commit()
+        self.session.refresh(order)
+
+        item_a = models.OrderItem(
+            order_id=order.id,
+            product_id=self.product_a.id,
+            product_name="Dish A",
+            quantity=1,
+            price_cents=1000,
+            status=models.OrderItemStatus.pending,
+        )
+        item_b = models.OrderItem(
+            order_id=order.id,
+            product_id=self.product_a.id,
+            product_name="Dish B",
+            quantity=1,
+            price_cents=1500,
+            status=models.OrderItemStatus.pending,
+        )
+        item_c = models.OrderItem(
+            order_id=order.id,
+            product_id=self.product_a.id,
+            product_name="Dish C",
+            quantity=1,
+            price_cents=2000,
+            status=models.OrderItemStatus.pending,
+        )
+        self.session.add_all([item_a, item_b, item_c])
+        self.session.commit()
+        for it in (item_a, item_b, item_c):
+            self.session.refresh(it)
+
+        # Staff cancels item A -> removed_by_customer stays False, removed_by_user_id set
+        r_staff_cancel = self.client.request(
+            "DELETE",
+            f"/orders/{order.id}/items/{item_a.id}",
+            headers=headers,
+            json={"reason": "Out of garnish"},
+        )
+        self.assertEqual(r_staff_cancel.status_code, 200, r_staff_cancel.text)
+        self.assertEqual(r_staff_cancel.json()["new_total_cents"], 3500)
+
+        # Guest removes item B -> subtotal MUST be 2000 (Dish C only), excluding staff-cancelled Dish A
+        r_guest_rm = self.client.delete(
+            f"/menu/{self.table_a.token}/order/{order.id}/items/{item_b.id}",
+            params={"session_id": "bug012-sess"},
+        )
+        self.assertEqual(r_guest_rm.status_code, 200, r_guest_rm.text)
+        self.assertEqual(r_guest_rm.json()["new_total_cents"], 2000)
+        self.assertEqual(r_guest_rm.json()["items_remaining"], 1)

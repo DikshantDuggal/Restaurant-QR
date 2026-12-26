@@ -312,6 +312,16 @@ class Settings(BaseSettings):
     rate_limit_public_menu_per_minute: int = Field(
         default=30, validation_alias="RATE_LIMIT_PUBLIC_MENU_PER_MINUTE"
     )
+    rate_limit_public_assistance_per_client_minute: int = Field(
+        default=10,
+        validation_alias="RATE_LIMIT_PUBLIC_ASSISTANCE_PER_CLIENT_MINUTE",
+        description="Max guest assistance calls per IP per table per minute (#SEC-006)",
+    )
+    rate_limit_public_assistance_per_table_minute: int = Field(
+        default=20,
+        validation_alias="RATE_LIMIT_PUBLIC_ASSISTANCE_PER_TABLE_MINUTE",
+        description="Aggregate max guest assistance calls per table across all clients per minute (#SEC-006)",
+    )
     rate_limit_upload_per_hour: int = Field(
         default=10, validation_alias="RATE_LIMIT_UPLOAD_PER_HOUR"
     )
@@ -606,6 +616,8 @@ class Settings(BaseSettings):
             self.rate_limit_register_per_hour = 100
             self.rate_limit_payment_per_minute = 200
             self.rate_limit_public_menu_per_minute = 500
+            self.rate_limit_public_assistance_per_client_minute = 60
+            self.rate_limit_public_assistance_per_table_minute = 120
             self.rate_limit_upload_per_hour = 500
             self.rate_limit_admin_per_minute = 500
             self.rate_limit_payment_per_order_per_hour = 100

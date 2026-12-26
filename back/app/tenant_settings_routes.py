@@ -61,7 +61,7 @@ from .tenant_currency import (
 from .tenant_ui_modules import merge_tenant_ui_modules_patch, resolve_tenant_ui_modules
 from .tse_service import assert_tse_mode_allowed
 from .whatsapp_credentials import encrypt_whatsapp_auth_token
-from .india_payments_service import encrypt_payment_secret, validate_upi_vpa
+from .india_payments_service import encrypt_payment_secret, encrypt_tenant_secret, validate_upi_vpa
 from .contact_validation import normalize_email_address
 
 # Same upload roots/limits as main (product image routes still live there).
@@ -507,7 +507,7 @@ def update_tenant_settings(
             and isinstance(tenant_update.stripe_secret_key, str)
             and tenant_update.stripe_secret_key.strip()
         ):
-            tenant.stripe_secret_key = tenant_update.stripe_secret_key.strip()
+            tenant.stripe_secret_key = encrypt_tenant_secret(tenant_update.stripe_secret_key.strip())
         # If empty/None, we don't update (keep existing value)
     if tenant_update.stripe_publishable_key is not None:
         tenant.stripe_publishable_key = (
@@ -521,20 +521,20 @@ def update_tenant_settings(
             isinstance(tenant_update.revolut_merchant_secret, str)
             and tenant_update.revolut_merchant_secret.strip()
         ):
-            tenant.revolut_merchant_secret = tenant_update.revolut_merchant_secret.strip()
+            tenant.revolut_merchant_secret = encrypt_tenant_secret(tenant_update.revolut_merchant_secret.strip())
         # Empty = don't change (same as Stripe secret)
     if tenant_update.stripe_webhook_secret is not None:
         if (
             isinstance(tenant_update.stripe_webhook_secret, str)
             and tenant_update.stripe_webhook_secret.strip()
         ):
-            tenant.stripe_webhook_secret = tenant_update.stripe_webhook_secret.strip()
+            tenant.stripe_webhook_secret = encrypt_tenant_secret(tenant_update.stripe_webhook_secret.strip())
     if tenant_update.revolut_webhook_secret is not None:
         if (
             isinstance(tenant_update.revolut_webhook_secret, str)
             and tenant_update.revolut_webhook_secret.strip()
         ):
-            tenant.revolut_webhook_secret = tenant_update.revolut_webhook_secret.strip()
+            tenant.revolut_webhook_secret = encrypt_tenant_secret(tenant_update.revolut_webhook_secret.strip())
     if tenant_update.stripe_crypto_enabled is not None:
         tenant.stripe_crypto_enabled = bool(tenant_update.stripe_crypto_enabled)
     if tenant_update.cash_only_payments_ack is not None:
@@ -587,7 +587,9 @@ def update_tenant_settings(
             tenant.fiscal_invoice_series = "VF"
     if tenant_update.fiscal_aeat_api_secret is not None:
         if isinstance(tenant_update.fiscal_aeat_api_secret, str) and tenant_update.fiscal_aeat_api_secret.strip():
-            tenant.fiscal_aeat_api_secret = tenant_update.fiscal_aeat_api_secret.strip()[:512]
+            tenant.fiscal_aeat_api_secret = encrypt_tenant_secret(
+                tenant_update.fiscal_aeat_api_secret.strip()[:512]
+            )
         # Empty = keep existing
 
     if tenant_update.precuenta_print_disclaimer_mode is not None:
@@ -690,7 +692,9 @@ def update_tenant_settings(
         tenant.tse_client_id = cid[:128] if cid else None
     if tenant_update.tse_api_secret is not None:
         if isinstance(tenant_update.tse_api_secret, str) and tenant_update.tse_api_secret.strip():
-            tenant.tse_api_secret = tenant_update.tse_api_secret.strip()[:512]
+            tenant.tse_api_secret = encrypt_tenant_secret(
+                tenant_update.tse_api_secret.strip()[:512]
+            )
         # Empty = keep existing
 
     # Per-tenant SMTP / email (optional; fallback to global config)

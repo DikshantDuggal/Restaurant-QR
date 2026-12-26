@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from app.settings import settings
 
 _UPI_VPA_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,64}$")
+ENC_V1_PREFIX = "enc:v1:"
 
 
 def _payment_fernet() -> Fernet:
@@ -42,6 +43,29 @@ def decrypt_payment_secret(stored: str | None) -> str | None:
         return _payment_fernet().decrypt(stored.strip().encode("ascii")).decode("utf-8")
     except (InvalidToken, ValueError, UnicodeError):
         return None
+
+
+def encrypt_tenant_secret(secret: str | None) -> str | None:
+    """Encrypt tenant gateway/fiscal secrets using an explicit version prefix (#SEC-004)."""
+    plain = (secret or "").strip()
+    if not plain:
+        return None
+    if plain.startswith(ENC_V1_PREFIX):
+        return plain
+    token = _payment_fernet().encrypt(plain.encode("utf-8")).decode("ascii")
+    return f"{ENC_V1_PREFIX}{token}"
+
+
+def decrypt_tenant_secret(stored: str | None) -> str | None:
+    """Decrypt enc:v1: secrets with transparent fallback for legacy plaintext rows."""
+    if not stored or not isinstance(stored, str):
+        return None
+    raw = stored.strip()
+    if not raw:
+        return None
+    if raw.startswith(ENC_V1_PREFIX):
+        return decrypt_payment_secret(raw[len(ENC_V1_PREFIX):])
+    return raw
 
 
 def validate_upi_vpa(vpa: str | None) -> str | None:

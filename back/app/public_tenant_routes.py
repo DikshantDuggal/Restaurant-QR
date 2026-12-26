@@ -21,6 +21,7 @@ from . import models, security
 from .api_errors import api_error_payload
 from .contact_validation import normalize_email_address, normalize_phone_e164
 from .db import get_session
+from .india_payments_service import decrypt_tenant_secret
 from .language_service import get_requested_language as _get_requested_language
 from .permissions import Permission, require_permission
 from .public_tenant_helpers import (
@@ -548,7 +549,7 @@ def create_public_satisfecho_delivery_order(
     delivery_fee = order_delivery_fee_cents(order)
     total_cents = subtotal_cents + delivery_fee
     revolut_configured = bool(
-        (tenant.revolut_merchant_secret and tenant.revolut_merchant_secret.strip())
+        (decrypt_tenant_secret(tenant.revolut_merchant_secret) or "")
         or (settings.revolut_merchant_secret and settings.revolut_merchant_secret.strip())
     )
     stripe_key = tenant.stripe_publishable_key or settings.stripe_publishable_key or None

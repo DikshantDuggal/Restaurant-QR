@@ -46,7 +46,13 @@ from .public_menu_helpers import (
     _tax_amount_cents_inclusive,
     haversine_distance,
 )
-from .rate_limits import limiter, rate_limit_key as _rate_limit_key
+from .india_payments_service import decrypt_tenant_secret
+from .rate_limits import (
+    limiter,
+    rate_limit_key as _rate_limit_key,
+    rate_limit_key_table_client as _rate_limit_key_table_client,
+    rate_limit_key_table_token as _rate_limit_key_table_token,
+)
 from .settings import settings
 from .tenant_currency import normalize_tenant_currency_fields
 from .translation_service import TranslationService
@@ -655,7 +661,7 @@ def get_menu(
         "tenant_revolut_configured": bool(
             tenant
             and (
-                (tenant.revolut_merchant_secret and tenant.revolut_merchant_secret.strip())
+                (decrypt_tenant_secret(tenant.revolut_merchant_secret) or "")
                 or (settings.revolut_merchant_secret and settings.revolut_merchant_secret.strip())
             )
         ),
@@ -946,7 +952,7 @@ def _public_menu_payment_options(tenant: models.Tenant | None) -> dict:
     revolut_ok = bool(
         tenant
         and (
-            (tenant.revolut_merchant_secret and tenant.revolut_merchant_secret.strip())
+            (decrypt_tenant_secret(tenant.revolut_merchant_secret) or "")
             or (settings.revolut_merchant_secret and settings.revolut_merchant_secret.strip())
         )
     )
@@ -1920,7 +1926,12 @@ class CallWaiterRequest(_BaseModel):
 
 @router.post("/menu/{table_token}/call-waiter")
 @limiter.limit(
-    f"{getattr(settings, 'rate_limit_public_menu_per_minute', 30)}/minute"
+    lambda: f"{getattr(settings, 'rate_limit_public_assistance_per_client_minute', 10)}/minute",
+    key_func=_rate_limit_key_table_client,
+)
+@limiter.limit(
+    lambda: f"{getattr(settings, 'rate_limit_public_assistance_per_table_minute', 20)}/minute",
+    key_func=_rate_limit_key_table_token,
 )
 def call_waiter(
     request: Request,

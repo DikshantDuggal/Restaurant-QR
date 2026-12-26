@@ -9,6 +9,7 @@ from sqlmodel import Session
 
 from . import models
 from .email_service import smtp_credentials_configured
+from .india_payments_service import decrypt_tenant_secret
 from .onboarding import tenant_has_products
 
 
@@ -18,13 +19,13 @@ def _tenant_smtp_ready(tenant: models.Tenant) -> bool:
 
 
 def _tenant_stripe_configured(tenant: models.Tenant) -> bool:
-    secret = (tenant.stripe_secret_key or "").strip()
+    secret = decrypt_tenant_secret(tenant.stripe_secret_key) or ""
     pub = (tenant.stripe_publishable_key or "").strip()
     return bool(secret and pub)
 
 
 def _tenant_revolut_configured(tenant: models.Tenant) -> bool:
-    return bool((tenant.revolut_merchant_secret or "").strip())
+    return bool(decrypt_tenant_secret(tenant.revolut_merchant_secret))
 
 
 def _payments_ready(tenant: models.Tenant) -> dict[str, Any]:

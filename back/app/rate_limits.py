@@ -62,6 +62,30 @@ def rate_limit_key_payment_order(request: Request) -> str:
     return f"po:{order_id}:{rate_limit_key(request)}"
 
 
+def _extract_menu_table_token(request: Request) -> str:
+    parts = [p for p in request.url.path.split("/") if p]
+    for i, p in enumerate(parts):
+        if p == "menu" and i + 1 < len(parts):
+            return parts[i + 1]
+    return ""
+
+
+def rate_limit_key_table_token(request: Request) -> str:
+    """Per-table aggregate key across all client IPs for public assistance throttling (#SEC-006)."""
+    tok = _extract_menu_table_token(request)
+    if tok:
+        return f"tblt:{tok}"
+    return f"tblt-ip:{rate_limit_key(request)}"
+
+
+def rate_limit_key_table_client(request: Request) -> str:
+    """Per-table per-client-IP key for public assistance throttling (#SEC-006)."""
+    tok = _extract_menu_table_token(request)
+    if tok:
+        return f"tblc:{tok}:{rate_limit_key(request)}"
+    return f"tblc-ip:{rate_limit_key(request)}"
+
+
 def rate_limit_key_mcp(request: Request) -> str:
     """Per MCP bearer token (hashed) or IP fallback (#494)."""
     import hashlib

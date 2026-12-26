@@ -18,7 +18,12 @@ from sqlmodel import Session, select
 from . import models
 from .db import get_session
 from .permissions import Permission, require_permission
-from .rate_limits import admin_user_limit, limiter
+from .rate_limits import (
+    admin_user_limit,
+    limiter,
+    rate_limit_key_table_client,
+    rate_limit_key_table_token,
+)
 from .settings import settings
 
 public_assistance_router = APIRouter()
@@ -230,7 +235,12 @@ def create_guest_assistance_internal(
 
 @public_assistance_router.post("/menu/{table_token}/assistance")
 @limiter.limit(
-    f"{getattr(settings, 'rate_limit_public_menu_per_minute', 30)}/minute"
+    lambda: f"{getattr(settings, 'rate_limit_public_assistance_per_client_minute', 10)}/minute",
+    key_func=rate_limit_key_table_client,
+)
+@limiter.limit(
+    lambda: f"{getattr(settings, 'rate_limit_public_assistance_per_table_minute', 20)}/minute",
+    key_func=rate_limit_key_table_token,
 )
 def create_guest_assistance(
     request: Request,
@@ -334,7 +344,12 @@ def list_table_assistance_requests(
 
 @public_assistance_router.post("/menu/{table_token}/assistance/{request_id}/cancel")
 @limiter.limit(
-    f"{getattr(settings, 'rate_limit_public_menu_per_minute', 30)}/minute"
+    lambda: f"{getattr(settings, 'rate_limit_public_assistance_per_client_minute', 10)}/minute",
+    key_func=rate_limit_key_table_client,
+)
+@limiter.limit(
+    lambda: f"{getattr(settings, 'rate_limit_public_assistance_per_table_minute', 20)}/minute",
+    key_func=rate_limit_key_table_token,
 )
 def cancel_guest_assistance(
     request: Request,

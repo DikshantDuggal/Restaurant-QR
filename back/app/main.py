@@ -57,6 +57,7 @@ from .provider_images import (
     repair_product_image_filename,
 )
 from .settings import settings
+from .india_payments_service import decrypt_tenant_secret
 from .inventory_routes import router as inventory_router
 from .pricing_routes import router as pricing_router
 from .promo_routes import router as promo_router
@@ -1525,7 +1526,7 @@ def _tenant_stripe_crypto_configured(tenant: models.Tenant | None) -> bool:
     if tenant is None or not getattr(tenant, "stripe_crypto_enabled", False):
         return False
     secret = (
-        (tenant.stripe_secret_key or "").strip()
+        (decrypt_tenant_secret(tenant.stripe_secret_key) or "")
         or (settings.stripe_secret_key or "").strip()
     )
     publishable = (
@@ -5247,18 +5248,22 @@ def _allowed_tip_presets(tenant: models.Tenant) -> list[int]:
         return []
 
 
-def _active_order_subtotal_cents(session: Session, order_id: int) -> int:
-    items = session.exec(
-        select(models.OrderItem).where(models.OrderItem.order_id == order_id)
-    ).all()
-    active = [
+def _active_non_removed_items(items: list[models.OrderItem]) -> list[models.OrderItem]:
+    """Unified predicate excluding customer-removed, staff-removed, and cancelled lines (#BUG-012)."""
+    return [
         i
         for i in items
         if not i.removed_by_customer
         and i.removed_by_user_id is None
         and i.status != models.OrderItemStatus.cancelled
     ]
-    return sum(i.price_cents * i.quantity for i in active)
+
+
+def _active_order_subtotal_cents(session: Session, order_id: int) -> int:
+    items = session.exec(
+        select(models.OrderItem).where(models.OrderItem.order_id == order_id)
+    ).all()
+    return sum(i.price_cents * i.quantity for i in _active_non_removed_items(list(items)))
 
 
 def _tenant_tip_entry_mode(tenant: models.Tenant) -> str:
@@ -5886,10 +5891,7 @@ def list_orders(
             computed_status = compute_order_status_from_items(status_items)
 
         # Calculate total from active items only (exclude items removed by customer OR staff, and cancelled)
-        active_items = [
-            item for item in all_items
-            if not item.removed_by_customer and item.removed_by_user_id is None and item.status != models.OrderItemStatus.cancelled
-        ]
+        active_items = _active_non_removed_items(all_items)
         # Do not list orders that have no products (empty orders are not allowed)
         if len(active_items) == 0:
             continue
@@ -6100,7 +6102,7 @@ def update_order_status(
     # For backward compatibility: if updating order-level status, update all active items
     # Map order status to item status
     items = session.exec(select(models.OrderItem).where(models.OrderItem.order_id == order_id)).all()
-    active_items = [item for item in items if not item.removed_by_customer]
+    active_items = _active_non_removed_items(list(items))
     
     if active_items:
         status_mapping = {
@@ -6708,11 +6710,9 @@ def finish_order(
     )
 
     items = session.exec(select(models.OrderItem).where(models.OrderItem.order_id == order_id)).all()
-    active_items = [item for item in items if not item.removed_by_customer]
+    active_items = _active_non_removed_items(list(items))
     now = datetime.now(timezone.utc)
     for item in active_items:
-        if item.status == models.OrderItemStatus.cancelled:
-            continue
         if item.status != models.OrderItemStatus.delivered:
             item.status = models.OrderItemStatus.delivered
             item.status_updated_at = now
@@ -8360,7 +8360,7 @@ def cancel_order_item_staff(
     session.commit()
     
     # Calculate new total
-    active_items = [i for i in all_items if not i.removed_by_customer and i.removed_by_user_id is None]
+    active_items = _active_non_removed_items(list(all_items))
     new_total = sum(i.price_cents * i.quantity for i in active_items)
     
     # Publish update
@@ -8501,7 +8501,7 @@ def update_order_item_staff(
     session.commit()
     
     # Calculate new total
-    active_items = [i for i in all_items if not i.removed_by_customer and i.removed_by_user_id is None]
+    active_items = _active_non_removed_items(list(all_items))
     new_total = sum(i.price_cents * i.quantity for i in active_items)
     
     # Publish update
@@ -8790,9 +8790,7 @@ def replace_order_item_staff(
     )
     session.commit()
 
-    active_items = [
-        i for i in all_items if not i.removed_by_customer and i.removed_by_user_id is None
-    ]
+    active_items = _active_non_removed_items(list(all_items))
     new_total = sum(i.price_cents * i.quantity for i in active_items)
     table = session.exec(select(models.Table).where(models.Table.id == order.table_id)).first()
     publish_order_update(
@@ -8903,7 +8901,7 @@ def remove_order_item_staff(
     session.commit()
     
     # Calculate new total
-    active_items = [i for i in all_items if not i.removed_by_customer and i.removed_by_user_id is None]
+    active_items = _active_non_removed_items(list(all_items))
     new_total = sum(i.price_cents * i.quantity for i in active_items)
     
     # Publish update
@@ -9019,8 +9017,8 @@ def remove_order_item(
     _sync_order_inventory(session, order, trigger="item_remove_guest", enforce_negative=False)
     session.commit()
     
-    # Calculate new total (exclude removed items)
-    active_items = [i for i in all_items if not i.removed_by_customer]
+    # Calculate new total (exclude removed and cancelled items consistently)
+    active_items = _active_non_removed_items(list(all_items))
     new_total = sum(i.price_cents * i.quantity for i in active_items)
     
     # Publish update
@@ -9113,8 +9111,8 @@ def update_order_item_quantity(
     _sync_order_inventory(session, order, trigger="item_qty_guest")
     session.commit()
     
-    # Calculate new total (exclude items removed by customer OR staff)
-    active_items = [i for i in all_items if not i.removed_by_customer and i.removed_by_user_id is None]
+    # Calculate new total (exclude items removed by customer OR staff, and cancelled)
+    active_items = _active_non_removed_items(list(all_items))
     new_total = sum(i.price_cents * i.quantity for i in active_items)
     
     # Publish update
@@ -9168,7 +9166,7 @@ def cancel_order(
     
     # Validation: Cannot cancel if any items are being prepared, ready, or delivered
     items = session.exec(select(models.OrderItem).where(models.OrderItem.order_id == order_id)).all()
-    active_items = [item for item in items if not item.removed_by_customer]
+    active_items = _active_non_removed_items(list(items))
     in_progress_items = [
         item for item in active_items 
         if item.status in [models.OrderItemStatus.preparing, models.OrderItemStatus.ready, models.OrderItemStatus.delivered]
@@ -9189,7 +9187,7 @@ def cancel_order(
     order.session_id = None  # Prevent order reuse - new orders get new numbers
     
     for item in items:
-        if not item.removed_by_customer:  # Only cancel items not already removed
+        if not item.removed_by_customer and item.removed_by_user_id is None:
             item.removed_by_customer = True
             item.removed_at = datetime.now(timezone.utc)
             item.status = models.OrderItemStatus.cancelled
@@ -9364,7 +9362,9 @@ def create_payment_intent(
         )
 
     # Use tenant-specific Stripe keys, fallback to global config
-    stripe_secret_key = tenant.stripe_secret_key or settings.stripe_secret_key
+    stripe_secret_key = (
+        decrypt_tenant_secret(tenant.stripe_secret_key) or settings.stripe_secret_key
+    )
     if not stripe_secret_key:
         raise HTTPException(
             status_code=400, detail="Stripe not configured for this tenant"
@@ -9460,7 +9460,9 @@ def confirm_payment(
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     # Use tenant-specific Stripe keys, fallback to global config
-    stripe_secret_key = tenant.stripe_secret_key or settings.stripe_secret_key
+    stripe_secret_key = (
+        decrypt_tenant_secret(tenant.stripe_secret_key) or settings.stripe_secret_key
+    )
     if not stripe_secret_key:
         raise HTTPException(
             status_code=400, detail="Stripe not configured for this tenant"
@@ -9524,7 +9526,9 @@ def create_revolut_order(
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    revolut_secret = tenant.revolut_merchant_secret or settings.revolut_merchant_secret
+    revolut_secret = (
+        decrypt_tenant_secret(tenant.revolut_merchant_secret) or settings.revolut_merchant_secret
+    )
     if not revolut_secret or not revolut_secret.strip():
         raise HTTPException(
             status_code=400, detail="Revolut is not configured for this tenant"
@@ -9627,7 +9631,9 @@ def confirm_revolut_payment(
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    revolut_secret = tenant.revolut_merchant_secret or settings.revolut_merchant_secret
+    revolut_secret = (
+        decrypt_tenant_secret(tenant.revolut_merchant_secret) or settings.revolut_merchant_secret
+    )
     if not revolut_secret or not revolut_secret.strip():
         raise HTTPException(
             status_code=400, detail="Revolut is not configured for this tenant"

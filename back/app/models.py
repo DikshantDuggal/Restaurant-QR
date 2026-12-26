@@ -374,7 +374,7 @@ class Tenant(SQLModel, table=True):
     fiscal_mode: str = Field(default="off", max_length=16)  # off | test | live
     fiscal_invoice_series: str = Field(default="VF", max_length=32)
     fiscal_invoice_next_number: int = Field(default=1)
-    fiscal_aeat_api_secret: str | None = Field(default=None, max_length=512)
+    fiscal_aeat_api_secret: str | None = Field(default=None)
 
     # Pre-cuenta / guest bill (non-fiscal) print disclaimer (#475): auto | on | off
     # auto = show when country_code or fiscal_country is ES
@@ -404,7 +404,7 @@ class Tenant(SQLModel, table=True):
     fiscal_country: str | None = Field(default=None, max_length=2)  # e.g. DE, ES (UI hint)
     tse_mode: str = Field(default="off", max_length=16)  # off | test | live
     tse_client_id: str | None = Field(default=None, max_length=128)
-    tse_api_secret: str | None = Field(default=None, max_length=512)
+    tse_api_secret: str | None = Field(default=None)
     tse_serial_number: str | None = Field(default=None, max_length=128)
     tse_signature_counter: int = Field(default=1)
 
@@ -2849,7 +2849,7 @@ class TenantUpdate(SQLModel):
     # VeriFactu / fiscal invoicing (Spain-oriented)
     fiscal_mode: str | None = Field(default=None, max_length=16)
     fiscal_invoice_series: str | None = Field(default=None, max_length=32)
-    fiscal_aeat_api_secret: str | None = Field(default=None, max_length=512)
+    fiscal_aeat_api_secret: str | None = Field(default=None)
 
     # Pre-cuenta / guest bill disclaimer (#475): auto | on | off
     precuenta_print_disclaimer_mode: str | None = Field(default=None, max_length=8)
@@ -2875,7 +2875,7 @@ class TenantUpdate(SQLModel):
     fiscal_country: str | None = Field(default=None, max_length=2)
     tse_mode: str | None = Field(default=None, max_length=16)
     tse_client_id: str | None = Field(default=None, max_length=128)
-    tse_api_secret: str | None = Field(default=None, max_length=512)
+    tse_api_secret: str | None = Field(default=None)
 
 
 class TenantProductCreate(SQLModel):

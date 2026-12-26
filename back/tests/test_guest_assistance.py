@@ -253,3 +253,64 @@ class TestGuestAssistanceLifecycle(PgClientTestCase):
         )
         self.assertEqual(r_ok_cancel.status_code, 200, r_ok_cancel.text)
         self.assertEqual(r_ok_cancel.json()["request"]["status"], "CANCELLED")
+
+    def test_per_table_assistance_rate_limiting_isolates_tables(self) -> None:
+        from app.rate_limits import limiter
+        from app.settings import settings
+
+        prev_client = settings.rate_limit_public_assistance_per_client_minute
+        prev_table = settings.rate_limit_public_assistance_per_table_minute
+        prev_enabled = getattr(limiter, "enabled", True)
+        try:
+            settings.rate_limit_public_assistance_per_client_minute = 2
+            settings.rate_limit_public_assistance_per_table_minute = 4
+            if hasattr(limiter, "enabled"):
+                limiter.enabled = True
+            if hasattr(limiter, "reset"):
+                limiter.reset()
+
+            # 1) Same client IP + same table hits per-client limit (2/min) on 3rd attempt
+            for idx, cat in enumerate(("call_waiter", "water")):
+                r = self.client.post(
+                    f"/menu/{self.table_a1.token}/assistance",
+                    headers={"X-Forwarded-For": "203.0.113.10"},
+                    json={"category": cat, "session_id": f"s-ip-{idx}"},
+                )
+                self.assertEqual(r.status_code, 200, r.text)
+
+            r_client_429 = self.client.post(
+                f"/menu/{self.table_a1.token}/assistance",
+                headers={"X-Forwarded-For": "203.0.113.10"},
+                json={"category": "assistance", "session_id": "s-ip-2"},
+            )
+            self.assertEqual(r_client_429.status_code, 429, r_client_429.text)
+
+            # 2) Different spoofed IP succeeds within aggregate table budget, then 5th hits per-table limit (4/min)
+            r_other_ip = self.client.post(
+                f"/menu/{self.table_a1.token}/assistance",
+                headers={"X-Forwarded-For": "203.0.113.11"},
+                json={"category": "assistance", "session_id": "s-ip-3"},
+            )
+            self.assertEqual(r_other_ip.status_code, 200, r_other_ip.text)
+
+            r_table_429 = self.client.post(
+                f"/menu/{self.table_a1.token}/assistance",
+                headers={"X-Forwarded-For": "203.0.113.12"},
+                json={"category": "bill", "session_id": "s-ip-4"},
+            )
+            self.assertEqual(r_table_429.status_code, 429, r_table_429.text)
+
+            # 3) Throttling table A never blocks table B (tenant isolation on limit buckets)
+            r_b_ok = self.client.post(
+                f"/menu/{self.table_b1.token}/assistance",
+                headers={"X-Forwarded-For": "203.0.113.12"},
+                json={"category": "water", "session_id": "s-b-1"},
+            )
+            self.assertEqual(r_b_ok.status_code, 200, r_b_ok.text)
+        finally:
+            settings.rate_limit_public_assistance_per_client_minute = prev_client
+            settings.rate_limit_public_assistance_per_table_minute = prev_table
+            if hasattr(limiter, "enabled"):
+                limiter.enabled = prev_enabled
+            if hasattr(limiter, "reset"):
+                limiter.reset()

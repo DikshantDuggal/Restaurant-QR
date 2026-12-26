@@ -24,6 +24,7 @@ from app import loyalty_service as loyalty_svc
 from app import models
 from app import order_payment_service as order_pay_svc
 from app.db import get_session
+from app.india_payments_service import decrypt_tenant_secret
 from app.rate_limits import public_menu_ip_limit
 from app.settings import settings
 
@@ -425,10 +426,18 @@ def resolve_guest_webhook_secret(
 ) -> str:
     """Tenant-scoped signing secret with platform fallback (not SaaS webhook secret)."""
     if provider == "stripe":
-        tenant_secret = (getattr(tenant, "stripe_webhook_secret", None) or "").strip() if tenant else ""
+        tenant_secret = (
+            (decrypt_tenant_secret(getattr(tenant, "stripe_webhook_secret", None)) or "")
+            if tenant
+            else ""
+        )
         platform = (getattr(settings, "stripe_webhook_secret", None) or "").strip()
         return tenant_secret or platform
-    tenant_secret = (getattr(tenant, "revolut_webhook_secret", None) or "").strip() if tenant else ""
+    tenant_secret = (
+        (decrypt_tenant_secret(getattr(tenant, "revolut_webhook_secret", None)) or "")
+        if tenant
+        else ""
+    )
     platform = (getattr(settings, "revolut_webhook_secret", None) or "").strip()
     return tenant_secret or platform
 
@@ -595,7 +604,7 @@ def process_guest_revolut_event(
         return {"handled": False, "reason": "order_not_found", "type": event_type}
 
     revolut_secret = (
-        (tenant.revolut_merchant_secret or "").strip()
+        (decrypt_tenant_secret(tenant.revolut_merchant_secret) or "")
         or (settings.revolut_merchant_secret or "").strip()
     )
     if not revolut_secret:

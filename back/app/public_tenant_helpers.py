@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 from . import models
 from .api_errors import api_error_payload
 from .contact_validation import normalize_email_address, normalize_phone_e164
+from .india_payments_service import decrypt_tenant_secret
 from .settings import settings
 
 _TAKE_AWAY_TABLE_NAMES = ("take away", "home ordering", "takeaway", "take-away")
@@ -85,7 +86,7 @@ def _mask_tenant_secret_fields(tenant_dict: dict) -> None:
         "fiscal_aeat_api_secret",
         "tse_api_secret",
     ):
-        val = tenant_dict.get(key)
+        val = decrypt_tenant_secret(tenant_dict.get(key)) or tenant_dict.get(key)
         if val:
             tenant_dict[key] = (
                 f"{val[:7]}...{val[-4:]}" if len(str(val)) > 11 else "***"

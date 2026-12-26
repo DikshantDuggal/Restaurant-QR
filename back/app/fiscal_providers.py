@@ -13,6 +13,7 @@ from typing import Any
 import requests
 
 from app import models
+from app.india_payments_service import decrypt_tenant_secret
 from app.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -202,7 +203,7 @@ def _submit_fiskaly_sign_es(
         }
 
     client_id = (
-        (getattr(tenant, "fiscal_aeat_api_secret", None) or "").strip()
+        decrypt_tenant_secret(getattr(tenant, "fiscal_aeat_api_secret", None))
         or _fiskaly_default_client_id(live=live)
     )
     if not client_id:
