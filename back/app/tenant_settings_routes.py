@@ -61,6 +61,7 @@ from .tenant_currency import (
 from .tenant_ui_modules import merge_tenant_ui_modules_patch, resolve_tenant_ui_modules
 from .tse_service import assert_tse_mode_allowed
 from .whatsapp_credentials import encrypt_whatsapp_auth_token
+from .india_payments_service import encrypt_payment_secret, validate_upi_vpa
 from .contact_validation import normalize_email_address
 
 # Same upload roots/limits as main (product image routes still live there).
@@ -538,6 +539,34 @@ def update_tenant_settings(
         tenant.stripe_crypto_enabled = bool(tenant_update.stripe_crypto_enabled)
     if tenant_update.cash_only_payments_ack is not None:
         tenant.cash_only_payments_ack = bool(tenant_update.cash_only_payments_ack)
+
+    if tenant_update.upi_enabled is not None:
+        tenant.upi_enabled = bool(tenant_update.upi_enabled)
+    if tenant_update.upi_vpa is not None:
+        try:
+            tenant.upi_vpa = validate_upi_vpa(tenant_update.upi_vpa)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if tenant_update.upi_payee_name is not None:
+        tenant.upi_payee_name = (tenant_update.upi_payee_name or "").strip()[:120] or None
+    if tenant_update.razorpay_enabled is not None:
+        tenant.razorpay_enabled = bool(tenant_update.razorpay_enabled)
+    if tenant_update.razorpay_key_id is not None:
+        tenant.razorpay_key_id = (tenant_update.razorpay_key_id or "").strip()[:120] or None
+    if tenant_update.razorpay_key_secret is not None and isinstance(
+        tenant_update.razorpay_key_secret, str
+    ):
+        if tenant_update.razorpay_key_secret.strip():
+            tenant.razorpay_key_secret_encrypted = encrypt_payment_secret(
+                tenant_update.razorpay_key_secret.strip()
+            )
+    if tenant_update.razorpay_webhook_secret is not None and isinstance(
+        tenant_update.razorpay_webhook_secret, str
+    ):
+        if tenant_update.razorpay_webhook_secret.strip():
+            tenant.razorpay_webhook_secret_encrypted = encrypt_payment_secret(
+                tenant_update.razorpay_webhook_secret.strip()
+            )
 
     if tenant_update.fiscal_mode is not None:
         fm = tenant_update.fiscal_mode.strip().lower() if isinstance(tenant_update.fiscal_mode, str) else ""

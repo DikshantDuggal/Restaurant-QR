@@ -1,26 +1,44 @@
 """
-Sales / Revenue Reports API
+Sales, Financial, and Inventory Consumption Reports API.
 
-Uses existing order and order_item data. Only paid/completed orders;
-excludes removed and cancelled items. For restaurant owner revenue analysis.
+Accounting Formulas & Business Rules:
+1. Business Timezone: All order timestamps (`paid_at` if settled, else `created_at`) and
+   inventory movements are converted to `ZoneInfo(tenant.timezone)` (defaulting to UTC when unset)
+   before range filtering and daily/weekly/monthly/hourly grouping.
+2. Revenue Recognition: Only non-deleted orders in `REVENUE_STATUSES` (`paid`, `completed`) count
+   toward paid revenue. Cancelled, soft-deleted, or unpaid open orders NEVER count as paid revenue.
+3. Revenue vs Profit & Cost:
+   - `revenue_cents` = SUM(active `order_item.price_cents * order_item.quantity`)
+   - `cost_cents` = SUM(active `order_item.cost_cents * order_item.quantity`)
+   - `profit_cents` = `revenue_cents - cost_cents`
+   - `average_revenue_per_order_cents` = `total_revenue_cents // total_orders` (0 when empty)
+4. Discounts, Taxes & Void/Refund Visibility:
+   - `total_discounts_cents` = item-level (`order_item.discount_cents * quantity`) + order-level
+     (`loyalty_discount_cents`) on revenue orders in range.
+   - `total_tax_cents` = SUM(`order_item.tax_amount_cents` for active items on revenue orders).
+   - `total_refunded_or_voided_cents` = SUM(voided `order_payment.amount_cents`) + cancelled
+     orders total value in range (reported separately so gross revenue is never inflated or silently reduced).
+5. Batched Loading: Tables, floors, staff users, order items, products, payments, and inventory
+   transactions are preloaded in bulk per request to avoid N+1 database queries.
 """
 
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO, StringIO
-from typing import Annotated
+from typing import Annotated, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from . import models
 from .db import get_session
+from .inventory_models import InventoryItem, InventoryTransaction, TransactionType
 from .permissions import Permission, require_permission
 from .rate_limits import admin_user_limit
 from .report_export_i18n import report_export_labels
-from .security import get_current_user
 from .work_session_serialization import serialize_work_session
 
 router = APIRouter()
@@ -31,15 +49,42 @@ REVENUE_STATUSES = {models.OrderStatus.paid, models.OrderStatus.completed}
 EXCLUDED_ITEM_STATUSES = {models.OrderItemStatus.cancelled}
 
 
+def _resolve_tenant_tz(tenant: models.Tenant | None) -> timezone | ZoneInfo:
+    raw = (getattr(tenant, "timezone", None) or "").strip() if tenant else ""
+    if not raw:
+        return timezone.utc
+    try:
+        return ZoneInfo(raw)
+    except ZoneInfoNotFoundError:
+        return timezone.utc
+
+
+def _to_local_dt(d: datetime | None, tz: timezone | ZoneInfo) -> datetime | None:
+    if not d or not isinstance(d, datetime):
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone(tz)
+
+
 def _revenue_date(order: models.Order) -> datetime | None:
     """Date used for attributing revenue (paid_at if set, else created_at)."""
     return order.paid_at or order.created_at
 
 
-def _in_range(d: datetime | None, from_date: date, to_date: date) -> bool:
+def _in_range(
+    d: datetime | None,
+    from_date: date,
+    to_date: date,
+    tz: timezone | ZoneInfo = timezone.utc,
+) -> bool:
     if not d:
         return False
-    d_date = d.date() if hasattr(d, "date") else d
+    if isinstance(d, datetime):
+        local = _to_local_dt(d, tz)
+        d_date = local.date() if local else d.date()
+    else:
+        d_date = d
     return from_date <= d_date <= to_date
 
 
@@ -48,35 +93,167 @@ def _normalize_payment_method(raw: str | None) -> str:
     return m or "unknown"
 
 
-def _active_order_payments(session: Session, order_id: int) -> list[models.OrderPayment]:
-    rows = session.exec(
-        select(models.OrderPayment)
-        .where(models.OrderPayment.order_id == order_id)
-        .order_by(models.OrderPayment.paid_at.asc(), models.OrderPayment.id.asc())
-    ).all()
-    return [p for p in rows if p.voided_at is None]
-
-
-def _payment_line_allocations(
-    session: Session, payment_id: int
-) -> list[models.OrderPaymentItem]:
-    return list(
-        session.exec(
-            select(models.OrderPaymentItem).where(
-                models.OrderPaymentItem.order_payment_id == payment_id
-            )
-        ).all()
-    )
-
-
-def _build_payment_method_sections(
+def _load_report_context(
     session: Session,
     tenant_id: int,
     from_date: date,
     to_date: date,
+) -> dict[str, Any]:
+    """Batch-load all tenant records needed across report builders (zero N+1)."""
+    tenant = session.get(models.Tenant, tenant_id)
+    tz = _resolve_tenant_tz(tenant)
+
+    all_orders = list(
+        session.exec(
+            select(models.Order)
+            .where(models.Order.tenant_id == tenant_id)
+            .where(models.Order.deleted_at.is_(None))
+            .order_by(models.Order.created_at.asc())
+        ).all()
+    )
+
+    revenue_orders: list[tuple[models.Order, datetime]] = []
+    cancelled_orders: list[tuple[models.Order, datetime]] = []
+    for order in all_orders:
+        if order.status in REVENUE_STATUSES:
+            rev_dt = _revenue_date(order)
+            local_dt = _to_local_dt(rev_dt, tz)
+            if local_dt and from_date <= local_dt.date() <= to_date:
+                revenue_orders.append((order, local_dt))
+        elif order.status == models.OrderStatus.cancelled:
+            canc_dt = order.cancelled_at or order.created_at
+            local_dt = _to_local_dt(canc_dt, tz)
+            if local_dt and from_date <= local_dt.date() <= to_date:
+                cancelled_orders.append((order, local_dt))
+
+    order_ids = [o.id for o, _ in revenue_orders if o.id is not None]
+    canc_ids = [o.id for o, _ in cancelled_orders if o.id is not None]
+    combined_order_ids = list(set(order_ids + canc_ids))
+
+    items_by_order: dict[int, list[models.OrderItem]] = defaultdict(list)
+    if combined_order_ids:
+        for it in session.exec(
+            select(models.OrderItem).where(models.OrderItem.order_id.in_(combined_order_ids))
+        ).all():
+            items_by_order[it.order_id].append(it)
+
+    tables_list = list(
+        session.exec(select(models.Table).where(models.Table.tenant_id == tenant_id)).all()
+    )
+    tables_by_id = {t.id: t for t in tables_list if t.id is not None}
+
+    floors_by_id = {
+        f.id: f
+        for f in session.exec(
+            select(models.Floor).where(models.Floor.tenant_id == tenant_id)
+        ).all()
+        if f.id is not None
+    }
+    users_by_id = {
+        u.id: u
+        for u in session.exec(
+            select(models.User).where(models.User.tenant_id == tenant_id)
+        ).all()
+        if u.id is not None
+    }
+
+    products_list = list(
+        session.exec(select(models.Product).where(models.Product.tenant_id == tenant_id)).all()
+    )
+    products_by_id = {p.id: p for p in products_list if p.id is not None}
+
+    payments_by_order: dict[int, list[models.OrderPayment]] = defaultdict(list)
+    voided_payments_in_range: list[models.OrderPayment] = []
+    if order_ids:
+        all_payments = list(
+            session.exec(
+                select(models.OrderPayment)
+                .where(models.OrderPayment.tenant_id == tenant_id)
+                .where(models.OrderPayment.order_id.in_(order_ids))
+                .order_by(models.OrderPayment.paid_at.asc(), models.OrderPayment.id.asc())
+            ).all()
+        )
+    else:
+        all_payments = list(
+            session.exec(
+                select(models.OrderPayment)
+                .where(models.OrderPayment.tenant_id == tenant_id)
+                .where(models.OrderPayment.voided_at.is_not(None))
+            ).all()
+        )
+
+    payment_ids_with_alloc: list[int] = []
+    for p in all_payments:
+        if p.voided_at is None:
+            payments_by_order[p.order_id].append(p)
+            if p.id is not None:
+                payment_ids_with_alloc.append(p.id)
+
+    # Include any voided payment whose voided_at falls inside [from_date, to_date] in tenant tz
+    for vp in session.exec(
+        select(models.OrderPayment)
+        .where(models.OrderPayment.tenant_id == tenant_id)
+        .where(models.OrderPayment.voided_at.is_not(None))
+    ).all():
+        v_local = _to_local_dt(vp.voided_at, tz)
+        if v_local and from_date <= v_local.date() <= to_date:
+            voided_payments_in_range.append(vp)
+
+    allocs_by_payment: dict[int, list[models.OrderPaymentItem]] = defaultdict(list)
+    if payment_ids_with_alloc:
+        for alloc in session.exec(
+            select(models.OrderPaymentItem).where(
+                models.OrderPaymentItem.order_payment_id.in_(payment_ids_with_alloc)
+            )
+        ).all():
+            allocs_by_payment[alloc.order_payment_id].append(alloc)
+
+    return {
+        "tenant": tenant,
+        "tz": tz,
+        "revenue_orders": revenue_orders,
+        "cancelled_orders": cancelled_orders,
+        "items_by_order": items_by_order,
+        "tables": tables_list,
+        "tables_by_id": tables_by_id,
+        "floors_by_id": floors_by_id,
+        "users_by_id": users_by_id,
+        "products_list": products_list,
+        "products_by_id": products_by_id,
+        "payments_by_order": payments_by_order,
+        "allocs_by_payment": allocs_by_payment,
+        "voided_payments_in_range": voided_payments_in_range,
+    }
+
+
+def _waiter_name_from_ctx(order: models.Order, ctx: dict[str, Any]) -> tuple[int | None, str]:
+    users_by_id = ctx["users_by_id"]
+    tables_by_id = ctx["tables_by_id"]
+    floors_by_id = ctx["floors_by_id"]
+
+    tip_uid = getattr(order, "tip_attributed_user_id", None)
+    if tip_uid and tip_uid in users_by_id:
+        u = users_by_id[tip_uid]
+        return tip_uid, (u.full_name or u.email or str(tip_uid))
+
+    table = tables_by_id.get(order.table_id) if order.table_id is not None else None
+    if table:
+        waiter_id = table.assigned_waiter_id
+        if waiter_id is None and table.floor_id:
+            floor = floors_by_id.get(table.floor_id)
+            if floor:
+                waiter_id = floor.default_waiter_id
+        if waiter_id:
+            u = users_by_id.get(waiter_id)
+            return waiter_id, ((u.full_name or u.email) if u else str(waiter_id))
+    return None, "Unassigned"
+
+
+def _build_payment_method_sections(
+    ctx: dict[str, Any],
     item_rows: list[dict],
 ) -> dict:
-    """Cash/card (and other methods) totals from payment legs; split bills use legs (#470)."""
+    """Cash/card/UPI/online totals from payment legs; split bills use legs (#470)."""
     by_method: dict[str, dict] = defaultdict(
         lambda: {"amount_cents": 0, "tips_cents": 0, "order_count": set()}
     )
@@ -84,32 +261,29 @@ def _build_payment_method_sections(
     by_method_category: dict[tuple[str, str], int] = defaultdict(int)
     by_method_table: dict[tuple[str, str], int] = defaultdict(int)
 
-    items_by_order: dict[int, list[dict]] = defaultdict(list)
+    items_by_order_rows: dict[int, list[dict]] = defaultdict(list)
     for r in item_rows:
-        items_by_order[r["order_id"]].append(r)
+        items_by_order_rows[r["order_id"]].append(r)
 
-    orders = session.exec(
-        select(models.Order)
-        .where(models.Order.tenant_id == tenant_id)
-        .where(models.Order.deleted_at.is_(None))
-        .where(models.Order.status.in_([s.value for s in REVENUE_STATUSES]))
-    ).all()
+    tables_by_id = ctx["tables_by_id"]
+    products_by_id = ctx["products_by_id"]
+    payments_by_order = ctx["payments_by_order"]
+    allocs_by_payment = ctx["allocs_by_payment"]
 
-    for order in orders:
-        rev_date = _revenue_date(order)
-        if not _in_range(rev_date, from_date, to_date):
-            continue
-        day = (
-            rev_date.strftime("%Y-%m-%d")
-            if hasattr(rev_date, "strftime")
-            else str(rev_date)[:10]
-        )
-        table = session.get(models.Table, order.table_id) if order.table_id is not None else None
+    order_item_lookup: dict[int, models.OrderItem] = {}
+    for lst in ctx["items_by_order"].values():
+        for oi in lst:
+            if oi.id is not None:
+                order_item_lookup[oi.id] = oi
+
+    for order, local_dt in ctx["revenue_orders"]:
+        day = local_dt.strftime("%Y-%m-%d")
+        table = tables_by_id.get(order.table_id) if order.table_id is not None else None
         table_name = table.name if table else "Unknown"
-        order_items = items_by_order.get(order.id or 0, [])
+        order_items = items_by_order_rows.get(order.id or 0, [])
         item_rev_total = sum(int(r["revenue_cents"]) for r in order_items)
 
-        payments = _active_order_payments(session, order.id) if order.id else []
+        payments = payments_by_order.get(order.id or 0, [])
         if payments:
             for p in payments:
                 method = _normalize_payment_method(p.payment_method)
@@ -120,23 +294,16 @@ def _build_payment_method_sections(
                 by_method[method]["order_count"].add(order.id)
                 by_day_method[(day, method)] += amt
 
-                allocs = _payment_line_allocations(session, p.id) if p.id else []
+                allocs = allocs_by_payment.get(p.id or 0, [])
                 if allocs:
                     for a in allocs:
-                        oi = session.get(models.OrderItem, a.order_item_id)
-                        product = (
-                            session.get(models.Product, oi.product_id) if oi else None
-                        )
-                        category = (
-                            (product.category or "Uncategorized")
-                            if product
-                            else "Uncategorized"
-                        )
+                        oi = order_item_lookup.get(a.order_item_id)
+                        product = products_by_id.get(oi.product_id) if oi else None
+                        category = (product.category or "Uncategorized") if product else "Uncategorized"
                         line_amt = int(a.amount_cents or 0)
                         by_method_category[(method, category)] += line_amt
                         by_method_table[(method, table_name)] += line_amt
                 else:
-                    # Amount-only leg: allocate non-tip portion across item categories
                     base = max(0, amt - tip)
                     if base <= 0 or item_rev_total <= 0:
                         by_method_table[(method, table_name)] += base
@@ -152,7 +319,6 @@ def _build_payment_method_sections(
                         by_method_category[(method, cat)] += share
                         by_method_table[(method, table_name)] += share
         else:
-            # Legacy paid orders without payment legs
             method = _normalize_payment_method(order.payment_method)
             tip = int(order.tip_amount_cents or 0)
             surcharge = int(getattr(order, "floor_surcharge_cents", 0) or 0)
@@ -182,32 +348,16 @@ def _build_payment_method_sections(
         for k, v in sorted(by_method.items(), key=lambda x: -x[1]["amount_cents"])
     ]
     by_payment_method_daily = [
-        {
-            "date": d,
-            "payment_method": m,
-            "amount_cents": amt,
-        }
+        {"date": d, "payment_method": m, "amount_cents": amt}
         for (d, m), amt in sorted(by_day_method.items(), key=lambda x: (x[0][0], -x[1]))
     ]
     by_payment_method_and_category = [
-        {
-            "payment_method": m,
-            "category": c,
-            "amount_cents": amt,
-        }
-        for (m, c), amt in sorted(
-            by_method_category.items(), key=lambda x: (x[0][0], -x[1])
-        )
+        {"payment_method": m, "category": c, "amount_cents": amt}
+        for (m, c), amt in sorted(by_method_category.items(), key=lambda x: (x[0][0], -x[1]))
     ]
     by_payment_method_and_table = [
-        {
-            "payment_method": m,
-            "table_name": t,
-            "amount_cents": amt,
-        }
-        for (m, t), amt in sorted(
-            by_method_table.items(), key=lambda x: (x[0][0], -x[1])
-        )
+        {"payment_method": m, "table_name": t, "amount_cents": amt}
+        for (m, t), amt in sorted(by_method_table.items(), key=lambda x: (x[0][0], -x[1]))
     ]
     return {
         "by_payment_method": by_payment_method,
@@ -217,75 +367,152 @@ def _build_payment_method_sections(
     }
 
 
-def _waiter_name_for_order_tips(session: Session, order: models.Order) -> str:
-    """Waiter for tip attribution: stored tip_attributed_user_id, else table assignment."""
-    tid = getattr(order, "tip_attributed_user_id", None)
-    if tid:
-        u = session.get(models.User, tid)
-        if u and u.tenant_id == order.tenant_id:
-            return u.full_name or u.email or str(tid)
-    table = session.get(models.Table, order.table_id) if order.table_id is not None else None
-    if table:
-        waiter_id = table.assigned_waiter_id
-        if waiter_id is None and table.floor_id:
-            floor = session.get(models.Floor, table.floor_id)
-            if floor:
-                waiter_id = floor.default_waiter_id
-        if waiter_id:
-            u = session.get(models.User, waiter_id)
-            return (u.full_name or u.email) if u else str(waiter_id)
-    return "Unassigned"
-
-
-def _get_revenue_items(
+def _inventory_report_sections(
     session: Session,
     tenant_id: int,
     from_date: date,
     to_date: date,
-):
-    """Load orders and items that count toward revenue in the date range."""
-    orders = session.exec(
-        select(models.Order)
-        .where(models.Order.tenant_id == tenant_id)
-        .where(models.Order.deleted_at.is_(None))
-        .where(models.Order.status.in_([s.value for s in REVENUE_STATUSES]))
-        .order_by(models.Order.created_at.asc())
-    ).all()
-
-    result = []
-    for order in orders:
-        rev_date = _revenue_date(order)
-        if not _in_range(rev_date, from_date, to_date):
-            continue
-        items = session.exec(
-            select(models.OrderItem)
-            .where(models.OrderItem.order_id == order.id)
-            .where(models.OrderItem.removed_by_customer == False)
-            .where(models.OrderItem.status != models.OrderItemStatus.cancelled)
+    tz: timezone | ZoneInfo,
+) -> dict[str, Any]:
+    """Inventory consumption (sales) and recorded waste within business-timezone range."""
+    txns = list(
+        session.exec(
+            select(InventoryTransaction)
+            .where(InventoryTransaction.tenant_id == tenant_id)
+            .where(
+                InventoryTransaction.transaction_type.in_(
+                    [TransactionType.sale, TransactionType.waste]
+                )
+            )
+            .order_by(InventoryTransaction.created_at.desc())
         ).all()
-        table = session.get(models.Table, order.table_id) if order.table_id is not None else None
+    )
+    items_by_id = {
+        it.id: it
+        for it in session.exec(
+            select(InventoryItem).where(InventoryItem.tenant_id == tenant_id)
+        ).all()
+        if it.id is not None
+    }
+
+    cons_agg: dict[int, dict[str, Any]] = {}
+    waste_agg: dict[int, dict[str, Any]] = {}
+    for txn in txns:
+        local_dt = _to_local_dt(txn.created_at, tz)
+        if not local_dt or not (from_date <= local_dt.date() <= to_date):
+            continue
+        inv_item = items_by_id.get(txn.inventory_item_id)
+        name = inv_item.name if inv_item else f"Item #{txn.inventory_item_id}"
+        unit = inv_item.unit.value if inv_item else (txn.unit.value if txn.unit else "piece")
+        abs_qty = abs(float(txn.quantity or 0))
+        cost_c = abs(int(txn.total_cost_cents or 0))
+
+        target = cons_agg if txn.transaction_type == TransactionType.sale else waste_agg
+        entry = target.setdefault(
+            txn.inventory_item_id,
+            {
+                "inventory_item_id": txn.inventory_item_id,
+                "name": name,
+                "unit": unit,
+                "quantity": 0.0,
+                "cost_cents": 0,
+            },
+        )
+        entry["quantity"] = round(entry["quantity"] + abs_qty, 4)
+        entry["cost_cents"] += cost_c
+
+    consumption = sorted(cons_agg.values(), key=lambda x: -x["cost_cents"])
+    waste = sorted(waste_agg.values(), key=lambda x: -x["cost_cents"])
+    return {
+        "consumption": consumption,
+        "waste": waste,
+        "total_consumption_cost_cents": sum(x["cost_cents"] for x in consumption),
+        "total_waste_cost_cents": sum(x["cost_cents"] for x in waste),
+    }
+
+
+def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_date: date) -> dict:
+    """Build complete timezone-aware analytics & financial report dict (zero N+1)."""
+    if from_date > to_date:
+        from_date, to_date = to_date, from_date
+
+    ctx = _load_report_context(session, tenant_id, from_date, to_date)
+    tz = ctx["tz"]
+    tables_by_id = ctx["tables_by_id"]
+    floors_by_id = ctx["floors_by_id"]
+    users_by_id = ctx["users_by_id"]
+    products_by_id = ctx["products_by_id"]
+    items_by_order = ctx["items_by_order"]
+
+    rows: list[dict] = []
+    tips_by_day: dict[str, int] = defaultdict(int)
+    tips_by_waiter: dict[str, int] = defaultdict(int)
+    total_tips_cents = 0
+    total_order_discounts_cents = 0
+    total_item_discounts_cents = 0
+    total_tax_cents = 0
+    hourly_agg: dict[int, dict[str, int]] = {
+        h: {"hour": h, "order_count": 0, "revenue_cents": 0} for h in range(24)
+    }
+
+    for order, local_dt in ctx["revenue_orders"]:
+        tip = int(order.tip_amount_cents or 0)
+        day_str = local_dt.strftime("%Y-%m-%d")
+        week_str = local_dt.strftime("%G-W%V")
+        month_str = local_dt.strftime("%Y-%m")
+        hour_bucket = local_dt.hour
+        _, tip_waiter_name = _waiter_name_from_ctx(order, ctx)
+
+        if tip > 0:
+            total_tips_cents += tip
+            tips_by_day[day_str] += tip
+            tips_by_waiter[tip_waiter_name] += tip
+
+        order_disc = int(getattr(order, "loyalty_discount_cents", 0) or 0)
+        total_order_discounts_cents += order_disc
+
+        table = tables_by_id.get(order.table_id) if order.table_id is not None else None
+        table_name = table.name if table else "Unknown"
         waiter_id = None
         waiter_name = None
         if table:
             waiter_id = table.assigned_waiter_id
             if waiter_id is None and table.floor_id:
-                floor = session.get(models.Floor, table.floor_id)
-                if floor:
-                    waiter_id = floor.default_waiter_id
+                fl = floors_by_id.get(table.floor_id)
+                if fl:
+                    waiter_id = fl.default_waiter_id
             if waiter_id:
-                u = session.get(models.User, waiter_id)
-                waiter_name = (u.full_name or u.email) if u else str(waiter_id)
-        table_name = table.name if table else "Unknown"
-        for item in items:
-            product = session.get(models.Product, item.product_id)
+                wu = users_by_id.get(waiter_id)
+                waiter_name = (wu.full_name or wu.email) if wu else str(waiter_id)
+
+        order_items = [
+            it
+            for it in items_by_order.get(order.id or 0, [])
+            if not it.removed_by_customer
+            and it.removed_by_user_id is None
+            and it.status not in EXCLUDED_ITEM_STATUSES
+        ]
+        order_rev = 0
+        for item in order_items:
+            product = products_by_id.get(item.product_id)
             category = (product.category or "Uncategorized") if product else "Uncategorized"
             subcategory = (product.subcategory or "") if product else ""
+            qty = int(item.quantity or 0)
             unit_cost = getattr(item, "cost_cents", None) or 0
-            revenue_cents = item.quantity * item.price_cents
-            cost_cents = item.quantity * unit_cost
-            result.append({
+            revenue_cents = qty * int(item.price_cents or 0)
+            cost_cents = qty * int(unit_cost)
+            item_disc = int(getattr(item, "discount_cents", 0) or 0) * qty
+            item_tax = int(getattr(item, "tax_amount_cents", 0) or 0)
+            total_item_discounts_cents += item_disc
+            total_tax_cents += item_tax
+            order_rev += revenue_cents
+
+            rows.append({
                 "order_id": order.id,
-                "date": rev_date,
+                "local_dt": local_dt,
+                "date_str": day_str,
+                "week_str": week_str,
+                "month_str": month_str,
                 "table_id": order.table_id,
                 "table_name": table_name,
                 "waiter_id": waiter_id,
@@ -294,53 +521,51 @@ def _get_revenue_items(
                 "product_name": item.product_name,
                 "category": category,
                 "subcategory": subcategory,
-                "quantity": item.quantity,
+                "quantity": qty,
                 "price_cents": item.price_cents,
                 "cost_cents": cost_cents,
                 "revenue_cents": revenue_cents,
                 "profit_cents": revenue_cents - cost_cents,
             })
-    return result
 
+        if order_items:
+            hourly_agg[hour_bucket]["order_count"] += 1
+            hourly_agg[hour_bucket]["revenue_cents"] += order_rev
 
-def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_date: date) -> dict:
-    """Build full report dict for a tenant and date range."""
-    if from_date > to_date:
-        from_date, to_date = to_date, from_date
-    rows = _get_revenue_items(session, tenant_id, from_date, to_date)
+    # Refunds / voided payment legs & cancelled orders summary (excluded from paid revenue)
+    voided_payments_cents = sum(int(vp.amount_cents or 0) for vp in ctx["voided_payments_in_range"])
+    cancelled_orders_cents = 0
+    for c_order, _ in ctx["cancelled_orders"]:
+        c_items = [
+            it for it in items_by_order.get(c_order.id or 0, [])
+            if not it.removed_by_customer and it.removed_by_user_id is None
+        ]
+        cancelled_orders_cents += (
+            sum(int(it.price_cents or 0) * int(it.quantity or 0) for it in c_items)
+            or int(getattr(c_order, "total_cents", 0) or 0)
+        )
 
-    tips_by_day: dict[str, int] = defaultdict(int)
-    tips_by_waiter: dict[str, int] = defaultdict(int)
-    total_tips_cents = 0
-    orders_for_tips = session.exec(
-        select(models.Order)
-        .where(models.Order.tenant_id == tenant_id)
-        .where(models.Order.deleted_at.is_(None))
-        .where(models.Order.status.in_([s.value for s in REVENUE_STATUSES]))
-    ).all()
-    for order in orders_for_tips:
-        rev_date = _revenue_date(order)
-        if not _in_range(rev_date, from_date, to_date):
-            continue
-        tip = int(order.tip_amount_cents or 0)
-        if tip <= 0:
-            continue
-        total_tips_cents += tip
-        day = rev_date.strftime("%Y-%m-%d") if hasattr(rev_date, "strftime") else str(rev_date)[:10]
-        tips_by_day[day] += tip
-        wn = _waiter_name_for_order_tips(session, order)
-        tips_by_waiter[wn] += tip
-
-    # Summary by day
+    # Daily, Weekly, and Monthly summaries
     by_day_agg: dict[str, dict] = defaultdict(
         lambda: {"revenue_cents": 0, "cost_cents": 0, "profit_cents": 0, "order_count": set()}
     )
+    by_week_agg: dict[str, dict] = defaultdict(
+        lambda: {"revenue_cents": 0, "cost_cents": 0, "profit_cents": 0, "order_count": set()}
+    )
+    by_month_agg: dict[str, dict] = defaultdict(
+        lambda: {"revenue_cents": 0, "cost_cents": 0, "profit_cents": 0, "order_count": set()}
+    )
     for r in rows:
-        day = r["date"].strftime("%Y-%m-%d") if hasattr(r["date"], "strftime") else str(r["date"])[:10]
-        by_day_agg[day]["revenue_cents"] += r["revenue_cents"]
-        by_day_agg[day]["cost_cents"] += r["cost_cents"]
-        by_day_agg[day]["profit_cents"] += r["profit_cents"]
-        by_day_agg[day]["order_count"].add(r["order_id"])
+        for bucket_map, key_str in (
+            (by_day_agg, r["date_str"]),
+            (by_week_agg, r["week_str"]),
+            (by_month_agg, r["month_str"]),
+        ):
+            bucket_map[key_str]["revenue_cents"] += r["revenue_cents"]
+            bucket_map[key_str]["cost_cents"] += r["cost_cents"]
+            bucket_map[key_str]["profit_cents"] += r["profit_cents"]
+            bucket_map[key_str]["order_count"].add(r["order_id"])
+
     summary_daily = [
         {
             "date": d,
@@ -352,12 +577,34 @@ def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_
         }
         for d, data in sorted(by_day_agg.items())
     ]
+    summary_weekly = [
+        {
+            "week": w,
+            "revenue_cents": data["revenue_cents"],
+            "cost_cents": data["cost_cents"],
+            "profit_cents": data["profit_cents"],
+            "order_count": len(data["order_count"]),
+        }
+        for w, data in sorted(by_week_agg.items())
+    ]
+    summary_monthly = [
+        {
+            "month": m,
+            "revenue_cents": data["revenue_cents"],
+            "cost_cents": data["cost_cents"],
+            "profit_cents": data["profit_cents"],
+            "order_count": len(data["order_count"]),
+        }
+        for m, data in sorted(by_month_agg.items())
+    ]
+
     total_revenue_cents = sum(r["revenue_cents"] for r in rows)
     total_cost_cents = sum(r["cost_cents"] for r in rows)
     total_profit_cents = total_revenue_cents - total_cost_cents
     total_orders = len(set(r["order_id"] for r in rows))
+    total_discounts_cents = total_order_discounts_cents + total_item_discounts_cents
 
-    # By product
+    # By product (best selling descending & least selling ascending)
     by_product: dict[tuple[int, str], dict] = defaultdict(
         lambda: {"quantity": 0, "revenue_cents": 0, "cost_cents": 0, "profit_cents": 0, "category": ""}
     )
@@ -381,6 +628,10 @@ def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_
         }
         for k, v in sorted(by_product.items(), key=lambda x: -x[1]["revenue_cents"])
     ]
+    least_selling_list = sorted(
+        by_product_list,
+        key=lambda x: (x["quantity"], x["revenue_cents"], x["product_name"]),
+    )[:10]
 
     # By category
     by_category: dict[str, dict] = defaultdict(
@@ -404,7 +655,9 @@ def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_
     ]
 
     # By table
-    by_table: dict[str, dict] = defaultdict(lambda: {"revenue_cents": 0, "cost_cents": 0, "profit_cents": 0, "order_count": set()})
+    by_table: dict[str, dict] = defaultdict(
+        lambda: {"revenue_cents": 0, "cost_cents": 0, "profit_cents": 0, "order_count": set()}
+    )
     for r in rows:
         t = r["table_name"]
         by_table[t]["revenue_cents"] += r["revenue_cents"]
@@ -444,7 +697,20 @@ def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_
         for k, v in sorted(by_waiter.items(), key=lambda x: -x[1]["revenue_cents"])
     ]
 
-    # Reservations in date range (by reservation_date); source = public (token set) vs staff (no token); by status
+    # Peak business hours (business local time)
+    peak_hours = [
+        {
+            "hour": h,
+            "hour_label": f"{h:02d}:00",
+            "order_count": hourly_agg[h]["order_count"],
+            "revenue_cents": hourly_agg[h]["revenue_cents"],
+        }
+        for h in range(24)
+        if hourly_agg[h]["order_count"] > 0
+    ]
+    peak_hours.sort(key=lambda x: (-x["order_count"], -x["revenue_cents"], x["hour"]))
+
+    # Reservations in date range
     reservations = session.exec(
         select(models.Reservation)
         .where(models.Reservation.tenant_id == tenant_id)
@@ -459,12 +725,14 @@ def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_
         by_source[source] += 1
         by_status[r.status.value] += 1
 
-    # Overbooking: count slots (date, time) in range where reserved_guests > total_seats or reserved_parties > total_tables
-    tables = session.exec(select(models.Table).where(models.Table.tenant_id == tenant_id)).all()
+    tables = ctx["tables"]
     total_seats = sum(t.seat_count for t in tables)
     total_tables = len(tables)
-    active_reservations = [r for r in reservations if r.status in (models.ReservationStatus.booked, models.ReservationStatus.seated)]
-    slot_aggregates: dict[tuple[date, time], tuple[int, int]] = defaultdict(lambda: (0, 0))  # (guests, parties)
+    active_reservations = [
+        r for r in reservations
+        if r.status in (models.ReservationStatus.booked, models.ReservationStatus.seated)
+    ]
+    slot_aggregates: dict[tuple[date, time], tuple[int, int]] = defaultdict(lambda: (0, 0))
     for r in active_reservations:
         key = (r.reservation_date, r.reservation_time)
         g, p = slot_aggregates[key]
@@ -484,29 +752,40 @@ def _build_report_payload(tenant_id: int, session: Session, from_date: date, to_
         "overbooking_slots_count": overbooking_slots_count,
     }
 
-    average_revenue_per_order_cents = (
-        total_revenue_cents // total_orders if total_orders else 0
-    )
-    payment_sections = _build_payment_method_sections(
-        session, tenant_id, from_date, to_date, rows
-    )
+    average_revenue_per_order_cents = total_revenue_cents // total_orders if total_orders else 0
+    payment_sections = _build_payment_method_sections(ctx, rows)
+    inventory_sections = _inventory_report_sections(session, tenant_id, from_date, to_date, tz)
+    tz_name = getattr(ctx["tenant"], "timezone", None) or "UTC"
+
     return {
         "from_date": from_date.isoformat(),
         "to_date": to_date.isoformat(),
+        "timezone": tz_name,
         "summary": {
             "total_revenue_cents": total_revenue_cents,
             "total_cost_cents": total_cost_cents,
             "total_profit_cents": total_profit_cents,
             "total_tips_cents": total_tips_cents,
+            "total_tax_cents": total_tax_cents,
+            "total_discounts_cents": total_discounts_cents,
+            "total_refunded_or_voided_cents": voided_payments_cents + cancelled_orders_cents,
+            "voided_payments_cents": voided_payments_cents,
+            "cancelled_orders_cents": cancelled_orders_cents,
+            "cancelled_orders_count": len(ctx["cancelled_orders"]),
             "total_orders": total_orders,
             "average_revenue_per_order_cents": average_revenue_per_order_cents,
             "daily": summary_daily,
+            "weekly": summary_weekly,
+            "monthly": summary_monthly,
         },
         "reservations": reservations_summary,
         "by_product": by_product_list,
+        "least_selling": least_selling_list,
         "by_category": by_category_list,
         "by_table": by_table_list,
         "by_waiter": by_waiter_list,
+        "peak_hours": peak_hours,
+        "inventory": inventory_sections,
         **payment_sections,
     }
 
@@ -521,20 +800,18 @@ def get_sales_reports(
     from_date: date = Query(..., description="Start date (YYYY-MM-DD)"),
     to_date: date = Query(..., description="End date (YYYY-MM-DD)"),
 ) -> dict:
-    """Combined sales report for the given date range. Uses paid/completed orders only."""
+    """Combined sales, tax, discount, void/refund, peak hour, and inventory report."""
     return _build_report_payload(current_user.tenant_id, session, from_date, to_date)
 
 
 def _csv_stream(rows: list[dict], keys: list[str], header_row: list[str]) -> bytes:
     import csv
 
-    # csv.writer requires a text stream; BytesIO expects bytes and raises TypeError.
     buf = StringIO()
     writer = csv.writer(buf)
     writer.writerow(header_row)
     for r in rows:
         writer.writerow([r.get(k, "") for k in keys])
-    # utf-8-sig so Excel recognizes UTF-8 when headers contain non-ASCII (localized exports).
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -550,11 +827,11 @@ def export_report(
     format: str = Query("csv", description="csv or xlsx"),
     report: str = Query(
         "summary",
-        description="summary, products, category, table, waiter, payment_method, payment_method_daily, payment_method_category, payment_method_table",
+        description="summary, weekly, monthly, products, least_selling, category, table, waiter, peak_hours, inventory_consumption, inventory_waste, payment_method, payment_method_daily, payment_method_category, payment_method_table",
     ),
     lang: str | None = Query(None, description="UI language for headers (e.g. en, es, de)"),
 ) -> StreamingResponse:
-    """Export report as CSV or Excel. Same date range as reports."""
+    """Export report as CSV or Excel. Same business-timezone range as reports."""
     if from_date > to_date:
         from_date, to_date = to_date, from_date
     data = _build_report_payload(current_user.tenant_id, session, from_date, to_date)
@@ -563,24 +840,19 @@ def export_report(
     if format.lower() == "xlsx":
         try:
             from openpyxl import Workbook
-            from openpyxl.styles import Font, Alignment, PatternFill
         except ImportError:
-            from fastapi import HTTPException
             raise HTTPException(500, "Excel export requires openpyxl")
         wb = Workbook()
-        # Summary sheet
         ws = wb.active
         ws.title = L["sheet_summary"][:31]
-        ws.append(
-            [
-                L["date"],
-                L["revenue_cents"],
-                L["cost_cents"],
-                L["profit_cents"],
-                L["tips_cents"],
-                L["orders"],
-            ]
-        )
+        ws.append([
+            L["date"],
+            L["revenue_cents"],
+            L["cost_cents"],
+            L["profit_cents"],
+            L["tips_cents"],
+            L["orders"],
+        ])
         for row in data["summary"]["daily"]:
             ws.append([
                 row["date"],
@@ -592,143 +864,69 @@ def export_report(
             ])
         ws.append([])
         s = data["summary"]
-        ws.append(
-            [
-                L["total"],
-                s["total_revenue_cents"],
-                s.get("total_cost_cents", 0),
-                s.get("total_profit_cents", 0),
-                s.get("total_tips_cents", 0),
-                s["total_orders"],
-            ]
-        )
-        # Reservations
+        ws.append([
+            L["total"],
+            s["total_revenue_cents"],
+            s.get("total_cost_cents", 0),
+            s.get("total_profit_cents", 0),
+            s.get("total_tips_cents", 0),
+            s["total_orders"],
+        ])
+
         res = data.get("reservations", {})
         ws_res = wb.create_sheet(L["sheet_reservations"][:31])
         ws_res.append([L["source"], L["count"]])
         for row in res.get("by_source", []):
             sk = row["source"]
-            src_label = L.get(f"source_{sk}", sk)
-            ws_res.append([src_label, row["count"]])
+            ws_res.append([L.get(f"source_{sk}", sk), row["count"]])
         ws_res.append([])
         ws_res.append([L["status"], L["count"]])
         for row in res.get("by_status", []):
             st = row["status"]
-            st_label = L.get(f"res_status_{st}", st)
-            ws_res.append([st_label, row["count"]])
+            ws_res.append([L.get(f"res_status_{st}", st), row["count"]])
         ws_res.append([])
         ws_res.append([L["total"], res.get("total", 0)])
-        # Products
+
         ws2 = wb.create_sheet(L["sheet_by_product"][:31])
-        ws2.append(
-            [
-                L["product"],
-                L["category"],
-                L["quantity"],
-                L["revenue_cents"],
-                L["cost_cents"],
-                L["profit_cents"],
-            ]
-        )
+        ws2.append([L["product"], L["category"], L["quantity"], L["revenue_cents"], L["cost_cents"], L["profit_cents"]])
         for p in data["by_product"]:
-            ws2.append([
-                p["product_name"],
-                p.get("category", ""),
-                p["quantity"],
-                p["revenue_cents"],
-                p.get("cost_cents", 0),
-                p.get("profit_cents", 0),
-            ])
-        # Category
+            ws2.append([p["product_name"], p.get("category", ""), p["quantity"], p["revenue_cents"], p.get("cost_cents", 0), p.get("profit_cents", 0)])
+
         ws3 = wb.create_sheet(L["sheet_by_category"][:31])
-        ws3.append(
-            [
-                L["category"],
-                L["quantity"],
-                L["revenue_cents"],
-                L["cost_cents"],
-                L["profit_cents"],
-            ]
-        )
+        ws3.append([L["category"], L["quantity"], L["revenue_cents"], L["cost_cents"], L["profit_cents"]])
         for c in data["by_category"]:
-            ws3.append([
-                c["category"],
-                c["quantity"],
-                c["revenue_cents"],
-                c.get("cost_cents", 0),
-                c.get("profit_cents", 0),
-            ])
-        # Table
+            ws3.append([c["category"], c["quantity"], c["revenue_cents"], c.get("cost_cents", 0), c.get("profit_cents", 0)])
+
         ws4 = wb.create_sheet(L["sheet_by_table"][:31])
-        ws4.append(
-            [
-                L["table"],
-                L["revenue_cents"],
-                L["cost_cents"],
-                L["profit_cents"],
-                L["orders"],
-            ]
-        )
+        ws4.append([L["table"], L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["orders"]])
         for t in data["by_table"]:
-            ws4.append([
-                t["table_name"],
-                t["revenue_cents"],
-                t.get("cost_cents", 0),
-                t.get("profit_cents", 0),
-                t["order_count"],
-            ])
-        # Waiter
+            ws4.append([t["table_name"], t["revenue_cents"], t.get("cost_cents", 0), t.get("profit_cents", 0), t["order_count"]])
+
         ws5 = wb.create_sheet(L["sheet_by_waiter"][:31])
-        ws5.append(
-            [
-                L["waiter"],
-                L["revenue_cents"],
-                L["cost_cents"],
-                L["profit_cents"],
-                L["tips_cents"],
-                L["orders"],
-            ]
-        )
+        ws5.append([L["waiter"], L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["tips_cents"], L["orders"]])
         for w in data["by_waiter"]:
-            ws5.append([
-                w["waiter_name"],
-                w["revenue_cents"],
-                w.get("cost_cents", 0),
-                w.get("profit_cents", 0),
-                w.get("tips_cents", 0),
-                w["order_count"],
-            ])
-        # Payment method (#470)
+            ws5.append([w["waiter_name"], w["revenue_cents"], w.get("cost_cents", 0), w.get("profit_cents", 0), w.get("tips_cents", 0), w["order_count"]])
+
         ws6 = wb.create_sheet(L["sheet_by_payment_method"][:31])
-        ws6.append(
-            [
-                L["payment_method"],
-                L["amount_cents"],
-                L["tips_cents"],
-                L["orders"],
-            ]
-        )
+        ws6.append([L["payment_method"], L["amount_cents"], L["tips_cents"], L["orders"]])
         for row in data.get("by_payment_method", []):
-            ws6.append(
-                [
-                    row["payment_method"],
-                    row["amount_cents"],
-                    row.get("tips_cents", 0),
-                    row["order_count"],
-                ]
-            )
+            ws6.append([row["payment_method"], row["amount_cents"], row.get("tips_cents", 0), row["order_count"]])
+
         ws7 = wb.create_sheet(L["sheet_payment_method_daily"][:31])
         ws7.append([L["date"], L["payment_method"], L["amount_cents"]])
         for row in data.get("by_payment_method_daily", []):
             ws7.append([row["date"], row["payment_method"], row["amount_cents"]])
+
         ws8 = wb.create_sheet(L["sheet_payment_method_category"][:31])
         ws8.append([L["payment_method"], L["category"], L["amount_cents"]])
         for row in data.get("by_payment_method_and_category", []):
             ws8.append([row["payment_method"], row["category"], row["amount_cents"]])
+
         ws9 = wb.create_sheet(L["sheet_payment_method_table"][:31])
         ws9.append([L["payment_method"], L["table"], L["amount_cents"]])
         for row in data.get("by_payment_method_and_table", []):
             ws9.append([row["payment_method"], row["table_name"], row["amount_cents"]])
+
         buf = BytesIO()
         wb.save(buf)
         buf.seek(0)
@@ -738,7 +936,6 @@ def export_report(
             headers={"Content-Disposition": f"attachment; filename=pos2-sales-{from_date}-{to_date}.xlsx"},
         )
 
-    # CSV: single report type
     if report == "summary":
         rows = [
             {
@@ -752,56 +949,47 @@ def export_report(
             for r in data["summary"]["daily"]
         ]
         keys = ["date", "revenue_cents", "cost_cents", "profit_cents", "tips_cents", "order_count"]
-        header_row = [
-            L["date"],
-            L["revenue_cents"],
-            L["cost_cents"],
-            L["profit_cents"],
-            L["tips_cents"],
-            L["orders"],
-        ]
+        header_row = [L["date"], L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["tips_cents"], L["orders"]]
+    elif report == "weekly":
+        rows = data["summary"].get("weekly", [])
+        keys = ["week", "revenue_cents", "cost_cents", "profit_cents", "order_count"]
+        header_row = ["Week", L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["orders"]]
+    elif report == "monthly":
+        rows = data["summary"].get("monthly", [])
+        keys = ["month", "revenue_cents", "cost_cents", "profit_cents", "order_count"]
+        header_row = ["Month", L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["orders"]]
     elif report == "products":
         rows = data["by_product"]
         keys = ["product_name", "category", "quantity", "revenue_cents", "cost_cents", "profit_cents"]
-        header_row = [
-            L["product"],
-            L["category"],
-            L["quantity"],
-            L["revenue_cents"],
-            L["cost_cents"],
-            L["profit_cents"],
-        ]
+        header_row = [L["product"], L["category"], L["quantity"], L["revenue_cents"], L["cost_cents"], L["profit_cents"]]
+    elif report == "least_selling":
+        rows = data.get("least_selling", [])
+        keys = ["product_name", "category", "quantity", "revenue_cents", "cost_cents", "profit_cents"]
+        header_row = [L["product"], L["category"], L["quantity"], L["revenue_cents"], L["cost_cents"], L["profit_cents"]]
     elif report == "category":
         rows = data["by_category"]
         keys = ["category", "quantity", "revenue_cents", "cost_cents", "profit_cents"]
-        header_row = [
-            L["category"],
-            L["quantity"],
-            L["revenue_cents"],
-            L["cost_cents"],
-            L["profit_cents"],
-        ]
+        header_row = [L["category"], L["quantity"], L["revenue_cents"], L["cost_cents"], L["profit_cents"]]
     elif report == "table":
         rows = data["by_table"]
         keys = ["table_name", "revenue_cents", "cost_cents", "profit_cents", "order_count"]
-        header_row = [
-            L["table"],
-            L["revenue_cents"],
-            L["cost_cents"],
-            L["profit_cents"],
-            L["orders"],
-        ]
+        header_row = [L["table"], L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["orders"]]
     elif report == "waiter":
         rows = data["by_waiter"]
         keys = ["waiter_name", "revenue_cents", "cost_cents", "profit_cents", "tips_cents", "order_count"]
-        header_row = [
-            L["waiter"],
-            L["revenue_cents"],
-            L["cost_cents"],
-            L["profit_cents"],
-            L["tips_cents"],
-            L["orders"],
-        ]
+        header_row = [L["waiter"], L["revenue_cents"], L["cost_cents"], L["profit_cents"], L["tips_cents"], L["orders"]]
+    elif report == "peak_hours":
+        rows = data.get("peak_hours", [])
+        keys = ["hour_label", "order_count", "revenue_cents"]
+        header_row = ["Hour", L["orders"], L["revenue_cents"]]
+    elif report == "inventory_consumption":
+        rows = data.get("inventory", {}).get("consumption", [])
+        keys = ["name", "unit", "quantity", "cost_cents"]
+        header_row = ["Ingredient", "Unit", L["quantity"], L["cost_cents"]]
+    elif report == "inventory_waste":
+        rows = data.get("inventory", {}).get("waste", [])
+        keys = ["name", "unit", "quantity", "cost_cents"]
+        header_row = ["Ingredient", "Unit", L["quantity"], L["cost_cents"]]
     elif report == "payment_method":
         rows = data.get("by_payment_method", [])
         keys = ["payment_method", "amount_cents", "tips_cents", "order_count"]
@@ -862,9 +1050,15 @@ def report_work_sessions(
     if user_id is not None:
         q = q.where(models.WorkSession.user_id == user_id)
     rows = session.exec(q.order_by(models.WorkSession.started_at.desc())).all()
+    user_ids = {ws.user_id for ws in rows if ws.user_id is not None}
+    users_map = {
+        u.id: u
+        for u in session.exec(select(models.User).where(models.User.id.in_(list(user_ids)))).all()
+        if u.id is not None
+    } if user_ids else {}
     out: list[dict] = []
     for ws in rows:
-        u = session.get(models.User, ws.user_id)
+        u = users_map.get(ws.user_id)
         name = (u.full_name or u.email or "") if u else ""
         out.append(serialize_work_session(ws, name, session=session))
     return out
@@ -895,9 +1089,15 @@ def report_work_sessions_live(
         .where(models.WorkSession.ended_at.is_(None))
         .order_by(models.WorkSession.started_at.asc())
     ).all()
+    user_ids = {ws.user_id for ws in rows if ws.user_id is not None}
+    users_map = {
+        u.id: u
+        for u in session.exec(select(models.User).where(models.User.id.in_(list(user_ids)))).all()
+        if u.id is not None
+    } if user_ids else {}
     out: list[dict] = []
     for ws in rows:
-        u = session.get(models.User, ws.user_id)
+        u = users_map.get(ws.user_id)
         name = (u.full_name or u.email or "") if u else ""
         d = serialize_work_session(ws, name, session=session)
         d["user_role"] = u.role.value if u else None

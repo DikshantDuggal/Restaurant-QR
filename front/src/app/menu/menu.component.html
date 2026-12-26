@@ -1069,6 +1069,30 @@
           </button>
           }
 
+          @if (tenantUpiConfigured()) {
+          <button class="payment-option-btn" (click)="selectPayManualUpi()" [disabled]="paymentRequestSending()" data-testid="pay-upi-manual-btn">
+            <div class="payment-option-icon">
+              @if (paymentRequestSending()) {
+              <span class="spinner-small"></span>
+              } @else {
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z" />
+              </svg>
+              }
+            </div>
+            <div class="payment-option-text">
+              <span class="payment-option-title">{{ 'PAYMENTS.PAY_WITH_UPI_QR' | translate }}</span>
+              <span class="payment-option-desc">{{ 'PAYMENTS.PAY_WITH_UPI_QR_DESC' | translate }}</span>
+            </div>
+            <svg class="payment-option-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="9,18 15,12 9,6" />
+            </svg>
+          </button>
+          }
+
           <button class="payment-option-btn" (click)="selectPayCard()">
             <div class="payment-option-icon">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -1188,6 +1212,65 @@
             }
           </button>
         </div>
+        </div>
+        }
+
+        @if (paymentOptionsStep() === 'upi_qr' && upiIntent(); as upi) {
+        <div class="upi-qr-step" data-testid="upi-qr-step">
+          <div class="modal-header-row">
+            <h3 class="modal-title">{{ 'PAYMENTS.UPI_QR_TITLE' | translate }}</h3>
+            <button class="close-btn" (click)="closePaymentOptions()">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div class="upi-pending-badge" data-testid="upi-pending-badge">
+            {{ 'PAYMENTS.UPI_MANUAL_PENDING_BADGE' | translate }}
+          </div>
+          <p class="modal-subtitle">{{ upi.message }}</p>
+          <div class="upi-qr-card">
+            <qrcode [qrdata]="upi.upi_uri" [width]="200" errorCorrectionLevel="M" />
+            <div class="upi-qr-meta">
+              <strong>{{ upi.upi_payee_name }}</strong>
+              <span>{{ upi.upi_vpa }}</span>
+              <span>{{ formatPrice(upi.amount_cents) }}</span>
+            </div>
+            <a class="btn-primary upi-deep-link" [href]="safeUpiHref(upi.upi_uri)" data-testid="upi-deep-link">
+              {{ 'PAYMENTS.UPI_OPEN_APP' | translate }}
+            </a>
+          </div>
+          <div class="upi-ref-box">
+            <label class="upi-ref-label" for="upi-ref-input">{{ 'PAYMENTS.UPI_REF_LABEL' | translate }}</label>
+            <div class="upi-ref-row">
+              <input
+                id="upi-ref-input"
+                type="text"
+                class="payment-message-input"
+                [ngModel]="upiReferenceInput()"
+                (ngModelChange)="upiReferenceInput.set($event)"
+                [placeholder]="'PAYMENTS.UPI_REF_PLACEHOLDER' | translate"
+              />
+              <button
+                type="button"
+                class="btn-secondary"
+                (click)="submitUpiReference()"
+                [disabled]="paymentRequestSending() || !upiReferenceInput().trim()"
+              >
+                {{ 'PAYMENTS.UPI_SAVE_REF' | translate }}
+              </button>
+            </div>
+            @if (upi.upi_reference) {
+            <p class="upi-saved-ref">{{ 'PAYMENTS.UPI_SAVED_REF' | translate }}: <strong>{{ upi.upi_reference }}</strong></p>
+            }
+            @if (upiError()) {
+            <p class="card-error">{{ upiError() }}</p>
+            }
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" (click)="backToPaymentOptions()">{{ 'COMMON.BACK' | translate }}</button>
+            <button type="button" class="btn-primary" (click)="closePaymentOptions()">{{ 'MENU.DONE' | translate }}</button>
+          </div>
         </div>
         }
 

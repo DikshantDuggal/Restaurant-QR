@@ -660,6 +660,27 @@ def get_menu(
             )
         ),
         "tenant_stripe_crypto_configured": _tenant_stripe_crypto_configured(tenant),
+        "tenant_upi_configured": bool(
+            tenant
+            and getattr(tenant, "upi_enabled", False)
+            and (getattr(tenant, "upi_vpa", None) or "").strip()
+        ),
+        "tenant_upi_payee_name": (
+            (getattr(tenant, "upi_payee_name", None) or tenant.name).strip()
+            if tenant and getattr(tenant, "upi_enabled", False)
+            else None
+        ),
+        "tenant_razorpay_configured": bool(
+            tenant
+            and getattr(tenant, "razorpay_enabled", False)
+            and (getattr(tenant, "razorpay_key_id", None) or "").strip()
+            and (getattr(tenant, "razorpay_key_secret_encrypted", None) or "").strip()
+        ),
+        "tenant_razorpay_key_id": (
+            getattr(tenant, "razorpay_key_id", None)
+            if tenant and getattr(tenant, "razorpay_enabled", False)
+            else None
+        ),
         "tenant_immediate_payment_required": tenant.immediate_payment_required
         if tenant
         else False,

@@ -169,6 +169,15 @@ class Tenant(SQLModel, table=True):
     # Revolut Merchant webhook signing secret for POST /public/webhooks/revolut/{tenant_id} (#596)
     revolut_webhook_secret: str | None = Field(default=None)
 
+    # Optional India UPI manual QR and Razorpay gateway (no mandatory external subscription)
+    upi_enabled: bool = Field(default=False)
+    upi_vpa: str | None = Field(default=None, max_length=120)
+    upi_payee_name: str | None = Field(default=None, max_length=120)
+    razorpay_enabled: bool = Field(default=False)
+    razorpay_key_id: str | None = Field(default=None, max_length=120)
+    razorpay_key_secret_encrypted: str | None = Field(default=None)
+    razorpay_webhook_secret_encrypted: str | None = Field(default=None)
+
     # Owner onboarding checklist (#463): explicit cash-only path (no Stripe/Revolut)
     cash_only_payments_ack: bool = Field(default=False)
 
@@ -1856,6 +1865,10 @@ class Order(TenantMixin, table=True):
     )
     loyalty_discount_cents: int = Field(default=0, ge=0)
     loyalty_units_redeemed: int = Field(default=0, ge=0)
+    upi_reference: str | None = Field(default=None, max_length=120)
+    upi_status: str | None = Field(default=None, max_length=32)
+    razorpay_order_id: str | None = Field(default=None, max_length=120)
+    razorpay_payment_id: str | None = Field(default=None, max_length=120)
 
     items: list["OrderItem"] = Relationship(back_populates="order")
     billing_customer: BillingCustomer | None = Relationship(back_populates="orders")
@@ -1878,6 +1891,22 @@ class OrderPayment(TenantMixin, table=True):
     paid_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     voided_at: datetime | None = None
     note: str | None = Field(default=None, max_length=500)
+    external_reference: str | None = Field(default=None, max_length=160)
+
+
+class PaymentWebhookEvent(TenantMixin, table=True):
+    """Idempotency ledger deduplicating payment gateway webhooks across retries."""
+
+    __tablename__ = "payment_webhook_event"
+
+    id: int | None = Field(default=None, primary_key=True)
+    provider: str = Field(max_length=32, index=True)
+    event_id: str = Field(max_length=160, index=True)
+    order_id: int | None = Field(default=None, foreign_key="order.id", index=True)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
 
 
 class OrderPaymentItem(TenantMixin, table=True):
@@ -2696,6 +2725,13 @@ class TenantUpdate(SQLModel):
     stripe_webhook_secret: str | None = None
     revolut_merchant_secret: str | None = None
     revolut_webhook_secret: str | None = None
+    upi_enabled: bool | None = None
+    upi_vpa: str | None = None
+    upi_payee_name: str | None = None
+    razorpay_enabled: bool | None = None
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: str | None = None
+    razorpay_webhook_secret: str | None = None
     cash_only_payments_ack: bool | None = None
     inventory_tracking_enabled: bool | None = None
     inventory_deduction_policy: str | None = None

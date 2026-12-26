@@ -78,7 +78,12 @@
   } @else if (report(); as r) {
     <!-- Summary cards (always shown: revenue, orders, reservations) -->
     <section class="report-section summary-section">
-        <h2>{{ 'REPORTS.SUMMARY' | translate }}</h2>
+        <div class="section-header-row">
+          <h2>{{ 'REPORTS.SUMMARY' | translate }}</h2>
+          @if (r.timezone) {
+            <span class="tz-pill" data-testid="reports-timezone">{{ 'REPORTS.TIMEZONE_LABEL' | translate }}: {{ r.timezone }}</span>
+          }
+        </div>
         <div class="summary-cards">
           <div class="summary-card revenue">
             <span class="card-label">{{ 'REPORTS.TOTAL_REVENUE' | translate }}</span>
@@ -105,6 +110,22 @@
           <div class="summary-card avg-payment">
             <span class="card-label">{{ 'REPORTS.AVG_PAYMENT_PER_CLIENT' | translate }}</span>
             <span class="card-value">{{ formatCurrency(r.summary.average_revenue_per_order_cents) }}</span>
+          </div>
+          <div class="summary-card neutral" data-testid="reports-summary-tax">
+            <span class="card-label">{{ 'REPORTS.TOTAL_TAX' | translate }}</span>
+            <span class="card-value">{{ formatCurrency(r.summary.total_tax_cents ?? 0) }}</span>
+          </div>
+          <div class="summary-card neutral" data-testid="reports-summary-discounts">
+            <span class="card-label">{{ 'REPORTS.TOTAL_DISCOUNTS' | translate }}</span>
+            <span class="card-value">{{ formatCurrency(r.summary.total_discounts_cents ?? 0) }}</span>
+          </div>
+          <div class="summary-card warning" data-testid="reports-summary-voided">
+            <span class="card-label">{{ 'REPORTS.VOIDED_PAYMENTS' | translate }}</span>
+            <span class="card-value">{{ formatCurrency(r.summary.voided_payments_cents ?? 0) }}</span>
+          </div>
+          <div class="summary-card warning" data-testid="reports-summary-cancelled">
+            <span class="card-label">{{ 'REPORTS.CANCELLED_ORDERS' | translate }} ({{ r.summary.cancelled_orders_count ?? 0 }})</span>
+            <span class="card-value">{{ formatCurrency(r.summary.cancelled_orders_cents ?? 0) }}</span>
           </div>
           @if (r.reservations) {
             <div class="summary-card reservations">
@@ -194,6 +215,44 @@
                     <div class="bar-fill daily" [style.width.%]="(day.revenue_cents / maxBarValue()) * 100"></div>
                   </div>
                   <span class="bar-value">{{ formatCurrency(day.revenue_cents) }}</span>
+                </div>
+              }
+            </div>
+          </div>
+        }
+        @if ((r.summary.weekly?.length ?? 0) > 0) {
+          <div class="chart-block" data-testid="reports-weekly-trends">
+            <div class="section-header-row">
+              <h3>{{ 'REPORTS.WEEKLY_TRENDS' | translate }}</h3>
+              <button type="button" class="btn btn-sm btn-secondary" (click)="exportCsvReport('weekly')">{{ 'REPORTS.EXPORT_CSV' | translate }}</button>
+            </div>
+            <div class="bar-chart">
+              @for (w of r.summary.weekly ?? []; track w.week) {
+                <div class="bar-row">
+                  <span class="bar-label">{{ w.week }}</span>
+                  <div class="bar-track">
+                    <div class="bar-fill daily" [style.width.%]="(w.revenue_cents / maxWeeklyRevenue()) * 100"></div>
+                  </div>
+                  <span class="bar-value">{{ formatCurrency(w.revenue_cents) }} ({{ w.order_count }})</span>
+                </div>
+              }
+            </div>
+          </div>
+        }
+        @if ((r.summary.monthly?.length ?? 0) > 0) {
+          <div class="chart-block" data-testid="reports-monthly-trends">
+            <div class="section-header-row">
+              <h3>{{ 'REPORTS.MONTHLY_TRENDS' | translate }}</h3>
+              <button type="button" class="btn btn-sm btn-secondary" (click)="exportCsvReport('monthly')">{{ 'REPORTS.EXPORT_CSV' | translate }}</button>
+            </div>
+            <div class="bar-chart">
+              @for (m of r.summary.monthly ?? []; track m.month) {
+                <div class="bar-row">
+                  <span class="bar-label">{{ m.month }}</span>
+                  <div class="bar-track">
+                    <div class="bar-fill daily" [style.width.%]="(m.revenue_cents / maxMonthlyRevenue()) * 100"></div>
+                  </div>
+                  <span class="bar-value">{{ formatCurrency(m.revenue_cents) }} ({{ m.order_count }})</span>
                 </div>
               }
             </div>
@@ -452,6 +511,57 @@
         </section>
       }
 
+      <!-- Peak business hours -->
+      @if ((r.peak_hours?.length ?? 0) > 0) {
+        <section class="report-section" data-testid="reports-peak-hours">
+          <div class="section-header-row">
+            <h2>{{ 'REPORTS.PEAK_HOURS' | translate }}</h2>
+            <button type="button" class="btn btn-sm btn-secondary" (click)="exportCsvReport('peak_hours')">{{ 'REPORTS.EXPORT_CSV' | translate }}</button>
+          </div>
+          <div class="bar-chart">
+            @for (ph of r.peak_hours ?? []; track ph.hour) {
+              <div class="bar-row">
+                <span class="bar-label">{{ ph.hour_label }}</span>
+                <div class="bar-track">
+                  <div class="bar-fill daily" [style.width.%]="(ph.order_count / maxPeakHourOrders()) * 100"></div>
+                </div>
+                <span class="bar-value">{{ ph.order_count }} · {{ formatCurrency(ph.revenue_cents) }}</span>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Least-selling products -->
+      @if ((r.least_selling?.length ?? 0) > 0) {
+        <section class="report-section" data-testid="reports-least-selling">
+          <div class="section-header-row">
+            <h2>{{ 'REPORTS.LEAST_SELLING' | translate }}</h2>
+            <button type="button" class="btn btn-sm btn-secondary" (click)="exportCsvReport('least_selling')">{{ 'REPORTS.EXPORT_CSV' | translate }}</button>
+          </div>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>{{ 'REPORTS.PRODUCT' | translate }}</th>
+                  <th class="num">{{ 'REPORTS.QUANTITY' | translate }}</th>
+                  <th class="num">{{ 'REPORTS.REVENUE' | translate }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (lp of r.least_selling ?? []; track lp.product_id) {
+                  <tr>
+                    <td>{{ lp.product_name }}</td>
+                    <td class="num">{{ lp.quantity }}</td>
+                    <td class="num">{{ formatCurrency(lp.revenue_cents) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
+
       <!-- By waiter -->
       <section class="report-section">
         <h2>{{ 'REPORTS.BY_WAITER' | translate }}</h2>
@@ -492,6 +602,74 @@
             </tbody>
           </table>
         </div>
+      </section>
+    }
+
+    @if (r.inventory) {
+      <section class="report-section" data-testid="reports-inventory-consumption">
+        <div class="section-header-row">
+          <h2>{{ 'REPORTS.INVENTORY_CONSUMPTION' | translate }}</h2>
+          <button type="button" class="btn btn-sm btn-secondary" (click)="exportCsvReport('inventory_consumption')" [disabled]="!r.inventory.consumption.length">{{ 'REPORTS.EXPORT_CSV' | translate }}</button>
+        </div>
+        @if (r.inventory.consumption.length === 0) {
+          <div class="empty-state compact">
+            <p class="muted">{{ 'REPORTS.INVENTORY_CONSUMPTION_EMPTY' | translate }}</p>
+          </div>
+        } @else {
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>{{ 'REPORTS.ITEM_NAME' | translate }}</th>
+                  <th class="num">{{ 'REPORTS.QUANTITY' | translate }}</th>
+                  <th class="num">{{ 'REPORTS.COST' | translate }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of r.inventory.consumption; track item.inventory_item_id) {
+                  <tr>
+                    <td>{{ item.name }}</td>
+                    <td class="num">{{ item.quantity }} {{ item.unit }}</td>
+                    <td class="num">{{ formatCurrency(item.cost_cents) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+
+      <section class="report-section" data-testid="reports-inventory-waste">
+        <div class="section-header-row">
+          <h2>{{ 'REPORTS.INVENTORY_WASTE' | translate }}</h2>
+          <button type="button" class="btn btn-sm btn-secondary" (click)="exportCsvReport('inventory_waste')" [disabled]="!r.inventory.waste.length">{{ 'REPORTS.EXPORT_CSV' | translate }}</button>
+        </div>
+        @if (r.inventory.waste.length === 0) {
+          <div class="empty-state compact">
+            <p class="muted">{{ 'REPORTS.INVENTORY_WASTE_EMPTY' | translate }}</p>
+          </div>
+        } @else {
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>{{ 'REPORTS.ITEM_NAME' | translate }}</th>
+                  <th class="num">{{ 'REPORTS.QUANTITY' | translate }}</th>
+                  <th class="num">{{ 'REPORTS.COST' | translate }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of r.inventory.waste; track item.inventory_item_id) {
+                  <tr>
+                    <td>{{ item.name }}</td>
+                    <td class="num">{{ item.quantity }} {{ item.unit }}</td>
+                    <td class="num">{{ formatCurrency(item.cost_cents) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
       </section>
     }
 

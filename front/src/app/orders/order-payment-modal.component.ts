@@ -312,6 +312,8 @@ export type OrderPaymentToast = { message: string; type: 'success' | 'error' };
             <select id="payment-method" [(ngModel)]="paymentMethod" class="form-select" name="paymentMethod">
               <option value="cash">{{ 'ORDERS.CASH' | translate }}</option>
               <option value="terminal">{{ 'ORDERS.CARD_TERMINAL' | translate }}</option>
+              <option value="upi_manual">{{ 'ORDERS.UPI_MANUAL' | translate }}</option>
+              <option value="razorpay">{{ 'ORDERS.RAZORPAY' | translate }}</option>
               <option value="stripe">{{ 'ORDERS.STRIPE_ONLINE' | translate }}</option>
               <option value="other">{{ 'ORDERS.OTHER' | translate }}</option>
             </select>

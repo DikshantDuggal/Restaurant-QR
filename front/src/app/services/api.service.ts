@@ -2408,6 +2408,10 @@ export interface MenuResponse {
   tenant_stripe_publishable_key?: string | null;
   tenant_revolut_configured?: boolean;
   tenant_stripe_crypto_configured?: boolean;
+  tenant_upi_configured?: boolean;
+  tenant_upi_payee_name?: string | null;
+  tenant_razorpay_configured?: boolean;
+  tenant_razorpay_key_id?: string | null;
   tenant_immediate_payment_required?: boolean;
   tenant_public_background_color?: string | null;
   tenant_public_primary_color?: string | null;
@@ -2545,6 +2549,16 @@ export interface TenantSettings {
   revolut_merchant_secret?: string | null;
   /** Revolut Merchant webhook signing secret; leave blank to keep (#596). */
   revolut_webhook_secret?: string | null;
+  /** Optional India Manual UPI QR + Razorpay payment gateway settings. */
+  upi_enabled?: boolean;
+  upi_vpa?: string | null;
+  upi_payee_name?: string | null;
+  razorpay_enabled?: boolean;
+  razorpay_key_id?: string | null;
+  razorpay_key_secret?: string | null;
+  razorpay_webhook_secret?: string | null;
+  razorpay_key_secret_set?: boolean;
+  razorpay_webhook_secret_set?: boolean;
   /** Owner checklist (#463): cash-only OK without Stripe/Revolut. */
   cash_only_payments_ack?: boolean;
   logo_size_bytes?: number | null;
@@ -2742,11 +2756,18 @@ export interface OrderHistoryItem {
 export interface SalesReport {
   from_date: string;
   to_date: string;
+  timezone?: string;
   summary: {
     total_revenue_cents: number;
     total_cost_cents?: number;
     total_profit_cents?: number;
     total_tips_cents?: number;
+    total_tax_cents?: number;
+    total_discounts_cents?: number;
+    total_refunded_or_voided_cents?: number;
+    voided_payments_cents?: number;
+    cancelled_orders_cents?: number;
+    cancelled_orders_count?: number;
     total_orders: number;
     average_revenue_per_order_cents: number;
     daily: {
@@ -2757,8 +2778,23 @@ export interface SalesReport {
       tips_cents?: number;
       order_count: number;
     }[];
+    weekly?: {
+      week: string;
+      revenue_cents: number;
+      cost_cents: number;
+      profit_cents: number;
+      order_count: number;
+    }[];
+    monthly?: {
+      month: string;
+      revenue_cents: number;
+      cost_cents: number;
+      profit_cents: number;
+      order_count: number;
+    }[];
   };
   by_product: { product_id: number; product_name: string; category?: string; quantity: number; revenue_cents: number; cost_cents?: number; profit_cents?: number }[];
+  least_selling?: { product_id: number; product_name: string; category?: string; quantity: number; revenue_cents: number; cost_cents?: number; profit_cents?: number }[];
   by_category: { category: string; quantity: number; revenue_cents: number; cost_cents?: number; profit_cents?: number }[];
   by_table: { table_name: string; revenue_cents: number; cost_cents?: number; profit_cents?: number; order_count: number }[];
   by_waiter: {
@@ -2769,6 +2805,18 @@ export interface SalesReport {
     tips_cents?: number;
     order_count: number;
   }[];
+  peak_hours?: {
+    hour: number;
+    hour_label: string;
+    order_count: number;
+    revenue_cents: number;
+  }[];
+  inventory?: {
+    consumption: { inventory_item_id: number; name: string; unit: string; quantity: number; cost_cents: number }[];
+    waste: { inventory_item_id: number; name: string; unit: string; quantity: number; cost_cents: number }[];
+    total_consumption_cost_cents: number;
+    total_waste_cost_cents: number;
+  };
   /** Paid amounts by payment method from order_payment legs (#470). */
   by_payment_method?: {
     payment_method: string;
@@ -5337,6 +5385,58 @@ export class ApiService {
         reason: reason?.trim() || null,
       },
     );
+  }
+
+  createManualUpiIntent(
+    orderId: number,
+    tableToken: string,
+    upiReference?: string,
+  ): Observable<{
+    order_id: number;
+    provider: 'manual_upi';
+    status: 'pending_verification';
+    auto_confirmed: boolean;
+    amount_cents: number;
+    currency: string;
+    upi_vpa: string;
+    upi_payee_name: string;
+    upi_reference: string;
+    upi_uri: string;
+    message: string;
+  }> {
+    return this.http.post<{
+      order_id: number;
+      provider: 'manual_upi';
+      status: 'pending_verification';
+      auto_confirmed: boolean;
+      amount_cents: number;
+      currency: string;
+      upi_vpa: string;
+      upi_payee_name: string;
+      upi_reference: string;
+      upi_uri: string;
+      message: string;
+    }>(`${this.apiUrl}/menu/${tableToken}/order/${orderId}/upi-intent`, {
+      upi_reference: upiReference?.trim() || null,
+    });
+  }
+
+  createRazorpayOrder(orderId: number): Observable<{
+    provider: 'razorpay';
+    order_id: number;
+    key_id: string;
+    razorpay_order_id: string;
+    amount_paise: number;
+    currency: string;
+  }> {
+    return this.http.post<{
+      provider: 'razorpay';
+      order_id: number;
+      key_id: string;
+      razorpay_order_id: string;
+      amount_paise: number;
+      currency: string;
+    }>(`${this.apiUrl}/orders/${orderId}/razorpay/order`, {});
   }
 
   private tenantStripeKey = signal<string | null>(null);

@@ -81,6 +81,10 @@ from .table_helpers import (
 )
 from .language_service import get_requested_language as _get_requested_language
 from .assistance_routes import public_assistance_router, staff_assistance_router
+from .india_payments_routes import (
+    public_india_payments_router,
+    staff_india_payments_router,
+)
 from .order_transfer_routes import router as order_transfer_router
 from .public_menu_routes import router as public_menu_router
 from .public_tenant_routes import router as public_tenant_router
@@ -997,6 +1001,8 @@ app.include_router(public_menu_router)  # /menu/{table_token}* public menu + car
 app.include_router(public_assistance_router)  # /menu/{table_token}/assistance* persisted call-waiter lifecycle
 app.include_router(staff_assistance_router)  # /assistance-requests* staff/waiter queue & transitions
 app.include_router(order_transfer_router)  # POST /orders/{id}/transfer-table atomic table move
+app.include_router(public_india_payments_router)  # Manual UPI QR intent & Razorpay signed webhook
+app.include_router(staff_india_payments_router)  # POST /orders/{id}/razorpay/order
 app.include_router(public_tenant_router)  # /public/tenants*, resolve-host, waiting-list public (#635)
 app.include_router(tenant_settings_router)  # /tenant/settings*, opening-hours, kitchen, logo (#647)
 app.include_router(auth_router)  # /register, /token, OTP, password-reset, refresh, onboarding (#648)
@@ -5801,47 +5807,84 @@ def list_orders(
         and group_for_user.hub_tenant_id != current_user.tenant_id
     )
 
+    # Batch-preload tables, items, products, and billing customers once (eliminate N+1 queries)
+    order_ids = [o.id for o in orders if o.id is not None]
+    tables_by_id: dict[int, models.Table] = {}
+    if order_table_ids:
+        for trow in session.exec(
+            select(models.Table).where(
+                models.Table.tenant_id == current_user.tenant_id,
+                models.Table.id.in_(order_table_ids),
+            )
+        ).all():
+            if trow.id is not None:
+                tables_by_id[trow.id] = trow
+
+    items_by_order: dict[int, list[models.OrderItem]] = {}
+    if order_ids:
+        for oi_row in session.exec(
+            select(models.OrderItem)
+            .where(models.OrderItem.order_id.in_(order_ids))
+            .order_by(models.OrderItem.removed_by_customer.asc(), models.OrderItem.id.asc())
+        ).all():
+            items_by_order.setdefault(oi_row.order_id, []).append(oi_row)
+
+    all_product_ids = list({
+        oi_row.product_id
+        for item_list in items_by_order.values()
+        for oi_row in item_list
+    })
+    product_map: dict[int, models.Product] = {}
+    if all_product_ids:
+        for prod_row in session.exec(
+            select(models.Product).where(models.Product.id.in_(all_product_ids))
+        ).all():
+            if prod_row.id is not None:
+                product_map[prod_row.id] = prod_row
+
+    bc_ids = list({o.billing_customer_id for o in orders if o.billing_customer_id is not None})
+    billing_customers_map: dict[int, models.BillingCustomer] = {}
+    if bc_ids:
+        for bc_row in session.exec(
+            select(models.BillingCustomer).where(
+                models.BillingCustomer.tenant_id == current_user.tenant_id,
+                models.BillingCustomer.id.in_(bc_ids),
+            )
+        ).all():
+            if bc_row.id is not None:
+                billing_customers_map[bc_row.id] = bc_row
+
+    from .kitchen_sla import parse_category_prep_map, resolve_line_expected_minutes
+
+    category_prep_map = parse_category_prep_map(
+        getattr(tenant_row, "kitchen_expected_prep_by_category", None) if tenant_row else None
+    )
+
     result = []
     for order in orders:
-        table = session.exec(select(models.Table).where(models.Table.id == order.table_id)).first()
-        
-        # Get items, optionally including removed ones
+        table = tables_by_id.get(order.table_id) if order.table_id is not None else None
+        all_items = items_by_order.get(order.id or 0, [])
         if include_removed:
-            items = session.exec(
-                select(models.OrderItem)
-                .where(models.OrderItem.order_id == order.id)
-                .order_by(models.OrderItem.removed_by_customer.asc(), models.OrderItem.id.asc())
-            ).all()
+            items = all_items
         else:
-            items = session.exec(
-                select(models.OrderItem)
-                .where(
-                    models.OrderItem.order_id == order.id,
-                    models.OrderItem.removed_by_customer == False
-                )
-            ).all()
-        
-        # Display status from items; paid + fully delivered → completed for Active/History (#345)
-        status_items = session.exec(
-            select(models.OrderItem).where(models.OrderItem.order_id == order.id)
-        ).all()
+            items = [i for i in all_items if not i.removed_by_customer]
+
+        # Display status from items; paid + fully delivered -> completed for Active/History (#345)
+        status_items = all_items
         if order.status == models.OrderStatus.cancelled:
             computed_status = models.OrderStatus.cancelled
         elif order.status == models.OrderStatus.out_for_delivery:
             computed_status = models.OrderStatus.out_for_delivery
         elif order.paid_at is not None or order.status == models.OrderStatus.paid:
-            item_status = compute_order_status_from_items(list(status_items))
+            item_status = compute_order_status_from_items(status_items)
             computed_status = (
                 models.OrderStatus.completed
                 if item_status == models.OrderStatus.completed
                 else models.OrderStatus.paid
             )
         else:
-            computed_status = compute_order_status_from_items(list(status_items))
-        
-        # Get all items for removed count calculation
-        all_items = session.exec(select(models.OrderItem).where(models.OrderItem.order_id == order.id)).all()
-        
+            computed_status = compute_order_status_from_items(status_items)
+
         # Calculate total from active items only (exclude items removed by customer OR staff, and cancelled)
         active_items = [
             item for item in all_items
@@ -5861,20 +5904,11 @@ def list_orders(
             session, order
         )
 
-        # Product categories for kitchen/bar display filtering (one query per order)
-        product_ids = list({i.product_id for i in items})
-        product_map = {}
-        if product_ids:
-            products = session.exec(
-                select(models.Product).where(models.Product.id.in_(product_ids))
-            ).all()
-            product_map = {p.id: p for p in products}
-
         # Billing customer for Factura (if set)
         billing_customer = None
         if order.billing_customer_id:
-            bc = session.get(models.BillingCustomer, order.billing_customer_id)
-            if bc and bc.tenant_id == current_user.tenant_id:
+            bc = billing_customers_map.get(order.billing_customer_id)
+            if bc:
                 billing_customer = {
                     "id": bc.id,
                     "name": bc.name,
@@ -5886,11 +5920,6 @@ def list_orders(
                     "birth_date": bc.birth_date.isoformat() if bc.birth_date else None,
                 }
 
-        from .kitchen_sla import parse_category_prep_map, resolve_line_expected_minutes
-
-        category_prep_map = parse_category_prep_map(
-            getattr(tenant_row, "kitchen_expected_prep_by_category", None) if tenant_row else None
-        )
         order_items_json: list[dict] = []
         for oi in items:
             prod = product_map.get(oi.product_id) if product_map else None

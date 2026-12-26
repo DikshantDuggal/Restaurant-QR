@@ -49,15 +49,15 @@ Status Legend:
 ## Area E - Reports & Analytics
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Daily sales, category/product/table/waiter, payment methods, CSV/XLSX | `PARTIAL (EXISTING BASELINE)` | Fix UTC bug (`tenant.timezone` conversion) & eliminate N+1 DB queries | PARTIAL (EXISTING BASELINE) |
-| Weekly/monthly trends, AOV, least-selling, peak hours | `NOT STARTED` | Add/extend endpoints & UI cards/tables | NOT STARTED |
-| Discounts, taxes, refunds, inventory consumption & waste reports + CSV | `NOT STARTED` | Implement strict server-side accounting formulas, UI tabs, CSV export | NOT STARTED |
+| Daily sales, category/product/table/waiter, payment methods, CSV/XLSX | `PARTIAL (EXISTING BASELINE)` | Fix UTC bug (`tenant.timezone` conversion) & eliminate N+1 DB queries (`_load_report_context` + `list_orders` batching) | COMPLETE & VERIFIED |
+| Weekly/monthly trends, AOV, least-selling, peak hours | `NOT STARTED` | Add/extend endpoints & UI cards/tables (`reports.component.html`, `test_reports_phase6.py`) | COMPLETE & VERIFIED |
+| Discounts, taxes, refunds, inventory consumption & waste reports + CSV | `NOT STARTED` | Implement strict server-side accounting formulas, UI tabs, CSV export (`test_reports_phase6.py`, `reports-analytics.component.spec.ts`) | COMPLETE & VERIFIED |
 
 ## Area F - Payments
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Stripe (Card/Crypto), Revolut, split bills, webhook signature checks | `PARTIAL (EXISTING BASELINE)` | Fix `create_revolut_order` remaining balance + paid check; add webhook duplicate/idempotency tests | PARTIAL (EXISTING BASELINE) |
-| Optional India Payment Providers & Manual UPI QR | `NOT STARTED` | Configurable Razorpay/UPI gateway architecture + honest Manual UPI QR (staff confirm required, never fake auto-confirm) + Cash/Card | NOT STARTED |
+| Stripe (Card/Crypto), Revolut, split bills, webhook signature checks | `PARTIAL (EXISTING BASELINE)` | Fix `create_revolut_order` remaining balance + paid check; add webhook duplicate/idempotency tests (`test_payment_security.py`) | COMPLETE & VERIFIED |
+| Optional India Payment Providers & Manual UPI QR | `NOT STARTED` | Configurable Razorpay/UPI gateway architecture (`20261225104500_india_upi_razorpay.sql`, Fernet secret storage, constant-time HMAC + dedupe) + honest Manual UPI QR (`auto_confirmed=false`, `pending_verification`, `menu-assistance.component.spec.ts`) + Cash/Card | COMPLETE & VERIFIED |
 
 ## Area G - Language & Localization
 | Requirement | Baseline State | Target Work | Status |

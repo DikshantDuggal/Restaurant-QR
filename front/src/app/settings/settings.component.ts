@@ -2226,6 +2226,59 @@ import {
                     <p class="hint">{{ 'SETTINGS.CASH_ONLY_ACK_HINT' | translate }}</p>
                   </div>
 
+                  <div class="divider"></div>
+                  <h3>{{ 'SETTINGS.INDIA_UPI_TITLE' | translate }}</h3>
+                  <div class="form-group checkbox-row" data-testid="settings-upi-enabled">
+                    <label class="switch">
+                      <input type="checkbox" [(ngModel)]="formData.upi_enabled" name="upi_enabled">
+                      <span class="slider round"></span>
+                    </label>
+                    <div>
+                      <label class="check-label">{{ 'SETTINGS.UPI_ENABLED' | translate }}</label>
+                      <p class="hint">{{ 'SETTINGS.UPI_ENABLED_HINT' | translate }}</p>
+                    </div>
+                  </div>
+                  @if (formData.upi_enabled) {
+                    <div class="form-group">
+                      <label>{{ 'SETTINGS.UPI_VPA' | translate }}</label>
+                      <input type="text" [(ngModel)]="formData.upi_vpa" name="upi_vpa" placeholder="restaurant@bank" />
+                      <p class="hint">{{ 'SETTINGS.UPI_VPA_HINT' | translate }}</p>
+                    </div>
+                    <div class="form-group">
+                      <label>{{ 'SETTINGS.UPI_PAYEE_NAME' | translate }}</label>
+                      <input type="text" [(ngModel)]="formData.upi_payee_name" name="upi_payee_name" />
+                    </div>
+                  }
+
+                  <h3>{{ 'SETTINGS.RAZORPAY_INTEGRATION' | translate }}</h3>
+                  <div class="form-group checkbox-row" data-testid="settings-razorpay-enabled">
+                    <label class="switch">
+                      <input type="checkbox" [(ngModel)]="formData.razorpay_enabled" name="razorpay_enabled">
+                      <span class="slider round"></span>
+                    </label>
+                    <div>
+                      <label class="check-label">{{ 'SETTINGS.RAZORPAY_ENABLED' | translate }}</label>
+                      <p class="hint">{{ 'SETTINGS.RAZORPAY_ENABLED_HINT' | translate }}</p>
+                    </div>
+                  </div>
+                  @if (formData.razorpay_enabled) {
+                    <div class="form-group">
+                      <label>{{ 'SETTINGS.RAZORPAY_KEY_ID' | translate }}</label>
+                      <input type="text" [(ngModel)]="formData.razorpay_key_id" name="razorpay_key_id" placeholder="rzp_live_..." />
+                    </div>
+                    <div class="form-group">
+                      <label>{{ 'SETTINGS.RAZORPAY_KEY_SECRET' | translate }}</label>
+                      <input type="password" [(ngModel)]="formData.razorpay_key_secret" name="razorpay_key_secret" placeholder="••••••••••••••••" />
+                    </div>
+                    <div class="form-group">
+                      <label>{{ 'SETTINGS.RAZORPAY_WEBHOOK_SECRET' | translate }}</label>
+                      <input type="password" [(ngModel)]="formData.razorpay_webhook_secret" name="razorpay_webhook_secret" placeholder="••••••••••••••••" />
+                      @if (settings()?.id) {
+                        <p class="hint"><code>/api/public/webhooks/razorpay/{{ settings()?.id }}</code></p>
+                      }
+                    </div>
+                  }
+
                   @if (showVeriFactuFiscalPrep()) {
                     <div class="divider"></div>
                     <h3>{{ 'SETTINGS.FISCAL_INVOICING_TITLE' | translate }}</h3>
@@ -4916,6 +4969,13 @@ export class SettingsComponent implements OnInit, OnDestroy {
     stripe_crypto_enabled: false,
     revolut_merchant_secret: null,
     revolut_webhook_secret: null,
+    upi_enabled: false,
+    upi_vpa: null,
+    upi_payee_name: null,
+    razorpay_enabled: false,
+    razorpay_key_id: null,
+    razorpay_key_secret: null,
+    razorpay_webhook_secret: null,
     cash_only_payments_ack: false,
     immediate_payment_required: false,
     strict_must_pay_to_close: false,
@@ -5325,6 +5385,13 @@ export class SettingsComponent implements OnInit, OnDestroy {
           stripe_crypto_enabled: !!settings.stripe_crypto_enabled,
           revolut_merchant_secret: null,
           revolut_webhook_secret: null,
+          upi_enabled: !!settings.upi_enabled,
+          upi_vpa: settings.upi_vpa ?? null,
+          upi_payee_name: settings.upi_payee_name ?? null,
+          razorpay_enabled: !!settings.razorpay_enabled,
+          razorpay_key_id: settings.razorpay_key_id ?? null,
+          razorpay_key_secret: null,
+          razorpay_webhook_secret: null,
           cash_only_payments_ack: !!settings.cash_only_payments_ack,
           immediate_payment_required: settings.immediate_payment_required || false,
           strict_must_pay_to_close: settings.strict_must_pay_to_close || false,
@@ -6871,6 +6938,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
     if (updateData.revolut_webhook_secret === '') {
       delete updateData.revolut_webhook_secret;
+    }
+    if (updateData.razorpay_key_secret === '') {
+      delete updateData.razorpay_key_secret;
+    }
+    if (updateData.razorpay_webhook_secret === '') {
+      delete updateData.razorpay_webhook_secret;
     }
     if (updateData.smtp_password === '') {
       delete updateData.smtp_password;

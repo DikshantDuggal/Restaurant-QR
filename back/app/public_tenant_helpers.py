@@ -95,6 +95,12 @@ def _mask_tenant_secret_fields(tenant_dict: dict) -> None:
     enc_wa = tenant_dict.pop("whatsapp_twilio_auth_token_encrypted", None)
     tenant_dict.pop("whatsapp_twilio_auth_token", None)
     tenant_dict["whatsapp_twilio_auth_token_set"] = bool((enc_wa or "").strip())
+    enc_rz_key = tenant_dict.pop("razorpay_key_secret_encrypted", None)
+    enc_rz_wh = tenant_dict.pop("razorpay_webhook_secret_encrypted", None)
+    tenant_dict.pop("razorpay_key_secret", None)
+    tenant_dict.pop("razorpay_webhook_secret", None)
+    tenant_dict["razorpay_key_secret_set"] = bool((enc_rz_key or "").strip())
+    tenant_dict["razorpay_webhook_secret_set"] = bool((enc_rz_wh or "").strip())
 
 
 

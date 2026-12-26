@@ -62,6 +62,7 @@ describe('MenuComponent (search, filters & Call Waiter assistance)', () => {
       'listGuestAssistance',
       'createGuestAssistance',
       'cancelGuestAssistance',
+      'createManualUpiIntent',
     ]);
 
     apiSpy.getCurrentUser.and.returnValue(null);
@@ -74,7 +75,24 @@ describe('MenuComponent (search, filters & Call Waiter assistance)', () => {
         table_name: 'Table 4',
         tenant_currency_code: 'INR',
         tenant_currency: '₹',
+        tenant_upi_configured: true,
+        tenant_upi_payee_name: 'Spice Kitchen',
         pin_required: false,
+      }),
+    );
+    apiSpy.createManualUpiIntent.and.callFake((orderId, _tok, ref) =>
+      of({
+        order_id: orderId,
+        provider: 'manual_upi',
+        status: 'pending_verification',
+        auto_confirmed: false,
+        amount_cents: 1500,
+        currency: 'INR',
+        upi_vpa: 'spice@okicici',
+        upi_payee_name: 'Spice Kitchen',
+        upi_reference: ref || `POS-1-${orderId}`,
+        upi_uri: 'upi://pay?pa=spice@okicici&pn=Spice+Kitchen&am=15.00&cu=INR',
+        message: 'Scan QR or tap to open UPI app. Staff will verify payment in POS.',
       }),
     );
     apiSpy.getTableCart.and.returnValue(of({ shared: false, items: [] } as any));
@@ -198,5 +216,34 @@ describe('MenuComponent (search, filters & Call Waiter assistance)', () => {
     component.cancelAssistanceRequest(req);
     expect(apiSpy.cancelGuestAssistance).toHaveBeenCalledWith('tbl-tok-1', req.id, jasmine.any(String));
     expect(component.activeAssistanceCount()).toBe(0);
+  });
+
+  it('shows honest Manual UPI QR pending confirmation without auto-confirming', () => {
+    component.startCheckout({
+      id: 55,
+      items: [],
+      subtotal: 1500,
+      discount: 0,
+      total: 1500,
+      status: 'preparing',
+      createdAt: '2026-12-26T10:00:00Z',
+    } as any);
+    fixture.detectChanges();
+
+    expect(component.tenantUpiConfigured()).toBeTrue();
+    component.selectPayManualUpi('UTR-4455');
+    fixture.detectChanges();
+
+    expect(apiSpy.createManualUpiIntent).toHaveBeenCalledWith(55, 'tbl-tok-1', 'UTR-4455');
+    expect(component.paymentOptionsStep()).toBe('upi_qr');
+    expect(component.upiIntent()?.auto_confirmed).toBeFalse();
+    expect(component.upiIntent()?.status).toBe('pending_verification');
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="upi-qr-step"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="upi-pending-badge"]')).toBeTruthy();
+    const deepLink = root.querySelector('[data-testid="upi-deep-link"]') as HTMLAnchorElement | null;
+    expect(deepLink).toBeTruthy();
+    expect(deepLink?.getAttribute('href')).toContain('upi://pay?pa=spice@okicici');
   });
 });

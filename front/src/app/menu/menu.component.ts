@@ -1,5 +1,6 @@
 import { Component, inject, signal, computed, OnInit, OnDestroy, HostListener, ChangeDetectionStrategy } from '@angular/core';
-import { DomSanitizer, SafeResourceUrl, SafeStyle } from '@angular/platform-browser';
+import { DomSanitizer, SafeResourceUrl, SafeStyle, SafeUrl } from '@angular/platform-browser';
+import { QRCodeComponent } from 'angularx-qrcode';
 import { FormsModule } from '@angular/forms';
 import { CommonModule, SlicePipe } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -70,6 +71,7 @@ interface PlacedOrder {
     TranslatePipe, TranslateDirective,
     SlicePipe,
     RouterLink,
+    QRCodeComponent,
   ],
   templateUrl: './menu.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -128,6 +130,8 @@ export class MenuComponent implements OnInit, OnDestroy {
   tenantPublicPrimaryColor = signal<string | null>(null);
   tenantRevolutConfigured = signal(false);
   tenantStripeCryptoConfigured = signal(false);
+  tenantUpiConfigured = signal(false);
+  tenantUpiPayeeName = signal<string | null>(null);
   tenantHeaderBackgroundFilename = signal<string | null>(null);
   /** How unit prices are labeled; cart/pay still use tax-inclusive price_cents (#455). */
   priceDisplayMode = signal<PriceDisplayMode>('inclusive');
@@ -191,12 +195,27 @@ export class MenuComponent implements OnInit, OnDestroy {
 
   // Payment options
   showPaymentOptions = signal(false);
-  paymentOptionsStep = signal<'choose' | 'stripe' | 'message' | 'success'>('choose');
+  paymentOptionsStep = signal<'choose' | 'stripe' | 'upi_qr' | 'message' | 'success'>('choose');
   paymentMessageTarget = signal<'waiter' | 'cash' | 'card_terminal' | null>(null);
   paymentMessage = signal('');
   paymentRequestSending = signal(false);
   paymentRequestSuccess = signal(false);
   waiterCallCooldown = signal(false);
+  upiIntent = signal<{
+    order_id: number;
+    provider: 'manual_upi';
+    status: 'pending_verification';
+    auto_confirmed: boolean;
+    amount_cents: number;
+    currency: string;
+    upi_vpa: string;
+    upi_payee_name: string;
+    upi_reference: string;
+    upi_uri: string;
+    message: string;
+  } | null>(null);
+  upiReferenceInput = signal('');
+  upiError = signal('');
 
   // Stripe payment
   showPaymentModal = signal(false);
@@ -443,6 +462,8 @@ export class MenuComponent implements OnInit, OnDestroy {
         }
         this.tenantRevolutConfigured.set(!!data.tenant_revolut_configured);
         this.tenantStripeCryptoConfigured.set(!!data.tenant_stripe_crypto_configured);
+        this.tenantUpiConfigured.set(!!data.tenant_upi_configured);
+        this.tenantUpiPayeeName.set(data.tenant_upi_payee_name ?? null);
 
         // Table session status
         this.tableIsActive.set(data.table_is_active !== false);  // Default true for backward compatibility
@@ -1865,6 +1886,9 @@ export class MenuComponent implements OnInit, OnDestroy {
     this.paymentMessage.set('');
     this.paymentMessageTarget.set(null);
     this.paymentRequestSuccess.set(false);
+    this.upiIntent.set(null);
+    this.upiReferenceInput.set('');
+    this.upiError.set('');
     this.showPaymentOptions.set(true);
   }
 
@@ -1880,6 +1904,34 @@ export class MenuComponent implements OnInit, OnDestroy {
   selectPayMyItemsOnline() {
     this.paymentRequestSending.set(true);
     this.doStripeCheckout(true);
+  }
+
+  selectPayManualUpi(upiReference?: string) {
+    if (!this.currentOrderId || !this.tableToken) return;
+    this.paymentRequestSending.set(true);
+    this.upiError.set('');
+    const ref = upiReference ?? (this.upiReferenceInput().trim() || undefined);
+    this.api.createManualUpiIntent(this.currentOrderId, this.tableToken, ref).subscribe({
+      next: (resp) => {
+        this.paymentRequestSending.set(false);
+        this.upiIntent.set(resp);
+        this.paymentOptionsStep.set('upi_qr');
+      },
+      error: (err) => {
+        this.paymentRequestSending.set(false);
+        this.upiError.set(err.error?.detail || 'Failed to generate UPI QR');
+        alert(err.error?.detail || 'Failed to generate UPI QR');
+      },
+    });
+  }
+
+  submitUpiReference() {
+    this.selectPayManualUpi(this.upiReferenceInput().trim());
+  }
+
+  safeUpiHref(uri: string): SafeUrl | string {
+    if (!uri || !uri.startsWith('upi://pay?')) return '#';
+    return this.sanitizer.bypassSecurityTrustUrl(uri);
   }
 
   selectPayRevolut() {
@@ -2161,12 +2213,17 @@ export class MenuComponent implements OnInit, OnDestroy {
     this.showPaymentOptions.set(false);
     this.paymentMessage.set('');
     this.paymentMessageTarget.set(null);
+    this.upiIntent.set(null);
+    this.upiReferenceInput.set('');
+    this.upiError.set('');
   }
 
   backToPaymentOptions() {
     this.paymentOptionsStep.set('choose');
     this.paymentMessage.set('');
     this.paymentMessageTarget.set(null);
+    this.upiIntent.set(null);
+    this.upiError.set('');
   }
 
   // --- Stripe flow (existing, now triggered from payment options) ---

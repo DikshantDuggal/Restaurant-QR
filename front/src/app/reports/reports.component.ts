@@ -137,6 +137,24 @@ export class ReportsComponent implements OnInit {
     return r.by_payment_method.reduce((sum, row) => sum + row.amount_cents, 0);
   });
 
+  maxPeakHourOrders = computed(() => {
+    const rows = this.report()?.peak_hours ?? [];
+    if (!rows.length) return 1;
+    return Math.max(1, ...rows.map((p) => p.order_count));
+  });
+
+  maxWeeklyRevenue = computed(() => {
+    const rows = this.report()?.summary?.weekly ?? [];
+    if (!rows.length) return 1;
+    return Math.max(1, ...rows.map((w) => w.revenue_cents));
+  });
+
+  maxMonthlyRevenue = computed(() => {
+    const rows = this.report()?.summary?.monthly ?? [];
+    if (!rows.length) return 1;
+    return Math.max(1, ...rows.map((m) => m.revenue_cents));
+  });
+
   /** Bumps when UI language changes so currency/date formatting refreshes. */
   private reportIntlRevision = signal(0);
 
@@ -750,6 +768,10 @@ export class ReportsComponent implements OnInit {
 
   exportCSV() {
     this.export('csv', 'summary');
+  }
+
+  exportCsvReport(report: string) {
+    this.export('csv', report);
   }
 
   exportExcel() {
