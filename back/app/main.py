@@ -410,17 +410,35 @@ _openapi_url = "/openapi.json" if _api_docs_enabled else None
 @asynccontextmanager
 async def _app_lifespan(app: FastAPI):
     logger.info("Starting application...")
-    create_db_and_tables()
-    try:
-        from .migrate import MigrationRunner
-        from pathlib import Path
+    from .migrate import MigrationRunner
+    from pathlib import Path
+    from sqlalchemy import text
 
-        migrations_dir = Path(__file__).parent.parent / "migrations"
-        runner = MigrationRunner(migrations_dir)
-        db_version = runner.run_migrations()
-        logger.info(f"Database schema version: {db_version}")
-    except Exception as e:
-        logger.warning(f"Migration check failed: {e}", exc_info=True)
+    migrations_dir = Path(__file__).parent.parent / "migrations"
+    is_pg = str(engine.url).startswith("postgres")
+    if is_pg:
+        with engine.connect() as lock_conn:
+            lock_conn.execute(text("SELECT pg_advisory_lock(84291731)"))
+            lock_conn.commit()
+            try:
+                create_db_and_tables()
+                db_version = MigrationRunner(migrations_dir).run_migrations()
+                logger.info(f"Database schema version: {db_version}")
+            except Exception as e:
+                logger.warning(f"Migration check failed: {e}", exc_info=True)
+            finally:
+                try:
+                    lock_conn.execute(text("SELECT pg_advisory_unlock(84291731)"))
+                    lock_conn.commit()
+                except Exception:
+                    pass
+    else:
+        create_db_and_tables()
+        try:
+            db_version = MigrationRunner(migrations_dir).run_migrations()
+            logger.info(f"Database schema version: {db_version}")
+        except Exception as e:
+            logger.warning(f"Migration check failed: {e}", exc_info=True)
     from .reservation_reminder_heartbeat import reservation_reminder_heartbeat_loop
 
     stop_heartbeat = asyncio.Event()
@@ -5865,6 +5883,35 @@ def list_orders(
         getattr(tenant_row, "kitchen_expected_prep_by_category", None) if tenant_row else None
     )
 
+    active_items_by_order: dict[int, list[models.OrderItem]] = {}
+    for order in orders:
+        if order.id is not None:
+            active_items_by_order[order.id] = _active_non_removed_items(items_by_order.get(order.id, []))
+
+    financials_by_order = order_pay_svc.batch_list_order_financials(
+        session, list(orders), tables_by_id, active_items_by_order
+    )
+
+    group_ids = list({
+        t.table_group_id for t in tables_by_id.values() if getattr(t, "table_group_id", None) is not None
+    })
+    group_labels_by_id: dict[int, str] = {}
+    if group_ids:
+        grp_tables = session.exec(
+            select(models.Table).where(
+                models.Table.tenant_id == current_user.tenant_id,
+                models.Table.table_group_id.in_(group_ids),  # type: ignore[attr-defined]
+            )
+        ).all()
+        names_by_gid: dict[int, list[str]] = {}
+        for gt in grp_tables:
+            if gt.table_group_id is not None:
+                names_by_gid.setdefault(gt.table_group_id, []).append(gt.name or "")
+        for gid, names in names_by_gid.items():
+            joined = " + ".join(sorted(names))
+            if joined:
+                group_labels_by_id[gid] = joined
+
     result = []
     for order in orders:
         table = tables_by_id.get(order.table_id) if order.table_id is not None else None
@@ -5891,20 +5938,26 @@ def list_orders(
             computed_status = compute_order_status_from_items(status_items)
 
         # Calculate total from active items only (exclude items removed by customer OR staff, and cancelled)
-        active_items = _active_non_removed_items(all_items)
+        active_items = active_items_by_order.get(order.id or 0, [])
         # Do not list orders that have no products (empty orders are not allowed)
         if len(active_items) == 0:
             continue
         subtotal_cents = sum(item.price_cents * item.quantity for item in active_items)
         tip_amt = int(order.tip_amount_cents or 0)
         loyalty_discount = order_level_discount_cents(order)
-        # Server-authoritative payable (#455/#482): delivery fee + floor surcharge + loyalty + tip
-        total_cents = order_pay_svc.order_due_cents(session, order, include_tip=True)
-        delivery_fee_cents = order_pay_svc.order_delivery_fee_for_display(order)
-        floor_surcharge_cents = order_pay_svc.order_floor_surcharge_for_display(session, order)
-        floor_surcharge_percent = order_pay_svc.order_floor_surcharge_percent_for_display(
-            session, order
-        )
+        fin = financials_by_order.get(order.id or 0)
+        if fin is not None:
+            total_cents = fin["total_cents"]
+            delivery_fee_cents = fin["delivery_fee_cents"]
+            floor_surcharge_cents = fin["floor_surcharge_cents"]
+            floor_surcharge_percent = fin["floor_surcharge_percent"]
+        else:
+            total_cents = order_pay_svc.order_due_cents(session, order, include_tip=True)
+            delivery_fee_cents = order_pay_svc.order_delivery_fee_for_display(order)
+            floor_surcharge_cents = order_pay_svc.order_floor_surcharge_for_display(session, order)
+            floor_surcharge_percent = order_pay_svc.order_floor_surcharge_percent_for_display(
+                session, order
+            )
 
         # Billing customer for Factura (if set)
         billing_customer = None
@@ -5972,8 +6025,8 @@ def list_orders(
             )
 
         tg_label = None
-        if table:
-            tg_label = _table_group_display_label(session, current_user.tenant_id, table)
+        if table and getattr(table, "table_group_id", None) is not None:
+            tg_label = group_labels_by_id.get(table.table_group_id)
 
         channel = _order_channel_value(order)
         table_display = "Unknown"
@@ -6047,7 +6100,7 @@ def list_orders(
             "removed_items_count": len([item for item in all_items if item.removed_by_customer]),
             "can_request_hub_fulfillment": can_request_hub and order.id not in hub_by_order,
         }
-        recon = order_pay_svc.reconciliation_dict(session, order)
+        recon = fin["recon"] if fin is not None else order_pay_svc.reconciliation_dict(session, order)
         row_out["amount_due_cents"] = recon["amount_due_cents"]
         row_out["amount_paid_cents"] = recon["amount_paid_cents"]
         row_out["amount_remaining_cents"] = recon["amount_remaining_cents"]

@@ -7,6 +7,7 @@ services:
   back:
     environment:
       - PRODUCTION=true
+    command: ["sh", "-c", "python3 -m app.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8020 --workers ${UVICORN_WORKERS:-2}"]
 
   # Same PRODUCTION gate as back: refuse CHANGE_THIS… SECRET_KEY so JWT verify cannot
   # silently diverge from /api/ws-token signing (#532).
@@ -36,6 +37,12 @@ services:
       - back
     volumes:
       - ./certbot/www:/var/www/certbot:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
 
   # Production: HAProxy with HTTPS and HTTP→HTTPS redirect; certs from certbot/haproxy-certs.
   haproxy:
@@ -45,3 +52,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "80"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s

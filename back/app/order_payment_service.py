@@ -615,3 +615,144 @@ def void_payment(
     session.commit()
     session.refresh(row)
     return row
+
+
+def batch_list_order_financials(
+    session: Session,
+    orders: list[models.Order],
+    tables_by_id: dict[int, models.Table],
+    active_items_by_order: dict[int, list[models.OrderItem]],
+) -> dict[int, dict]:
+    """Batch-compute totals, floor surcharges, and reconciliation dicts for list_orders in O(1) queries."""
+    if not orders:
+        return {}
+
+    order_ids = [o.id for o in orders if o.id is not None]
+    floor_ids = list({t.floor_id for t in tables_by_id.values() if t.floor_id is not None})
+    floors_by_id: dict[int, models.Floor] = {}
+    if floor_ids:
+        for fl in session.exec(
+            select(models.Floor).where(models.Floor.id.in_(floor_ids))  # type: ignore[attr-defined]
+        ).all():
+            if fl.id is not None:
+                floors_by_id[fl.id] = fl
+
+    payments_by_order: dict[int, list[models.OrderPayment]] = {}
+    pay_ids: list[int] = []
+    if order_ids:
+        for p in session.exec(
+            select(models.OrderPayment)
+            .where(models.OrderPayment.order_id.in_(order_ids))  # type: ignore[attr-defined]
+            .where(models.OrderPayment.voided_at.is_(None))  # type: ignore[attr-defined]
+            .order_by(models.OrderPayment.paid_at.asc(), models.OrderPayment.id.asc())
+        ).all():
+            payments_by_order.setdefault(p.order_id, []).append(p)
+            if p.id is not None:
+                pay_ids.append(p.id)
+
+    item_ids_by_payment: dict[int, list[int]] = {}
+    if pay_ids:
+        for alloc in session.exec(
+            select(models.OrderPaymentItem).where(
+                models.OrderPaymentItem.order_payment_id.in_(pay_ids)  # type: ignore[attr-defined]
+            )
+        ).all():
+            item_ids_by_payment.setdefault(alloc.order_payment_id, []).append(int(alloc.order_item_id))
+
+    out: dict[int, dict] = {}
+    delivery_ch = models.OrderChannel.satisfecho_delivery.value
+    for order in orders:
+        if order.id is None:
+            continue
+        oid = order.id
+        active_items = active_items_by_order.get(oid, [])
+        ch = _channel_value(order)
+        deliv_fee = order_delivery_fee_for_display(order)
+        subtotal = sum(int(i.price_cents) * int(i.quantity) for i in active_items)
+        if ch == delivery_ch:
+            subtotal = subtotal + deliv_fee
+        discount = order_level_discount_cents(order)
+        base = max(0, subtotal - discount)
+
+        is_paid = order.paid_at is not None or order.status == models.OrderStatus.paid
+        if is_paid:
+            surcharge = max(0, int(getattr(order, "floor_surcharge_cents", 0) or 0))
+            try:
+                surcharge_pct = max(0, min(100, int(getattr(order, "floor_surcharge_percent", 0) or 0)))
+            except (TypeError, ValueError):
+                surcharge_pct = 0
+        else:
+            surcharge_pct = 0
+            if ch != delivery_ch and order.table_id:
+                tbl = tables_by_id.get(order.table_id)
+                fl = floors_by_id.get(tbl.floor_id) if (tbl and tbl.floor_id) else None
+                if fl is not None:
+                    try:
+                        surcharge_pct = max(0, min(100, int(getattr(fl, "surcharge_percent", 0) or 0)))
+                    except (TypeError, ValueError):
+                        surcharge_pct = 0
+            surcharge = (int(base) * surcharge_pct) // 100 if (surcharge_pct > 0 and base > 0) else 0
+
+        tip = int(order.tip_amount_cents or 0)
+        due = base + surcharge + tip
+        payments = payments_by_order.get(oid, [])
+        paid_total = sum(int(p.amount_cents or 0) for p in payments)
+        remaining = max(0, due - paid_total)
+
+        allocated: set[int] = set()
+        payments_json: list[dict] = []
+        for p in payments:
+            p_item_ids = item_ids_by_payment.get(p.id, []) if p.id is not None else []
+            allocated.update(p_item_ids)
+            payments_json.append(
+                {
+                    "id": p.id,
+                    "order_id": p.order_id,
+                    "amount_cents": p.amount_cents,
+                    "payment_method": p.payment_method,
+                    "payer_label": p.payer_label,
+                    "tip_amount_cents": p.tip_amount_cents,
+                    "stripe_payment_intent_id": p.stripe_payment_intent_id,
+                    "paid_by_user_id": p.paid_by_user_id,
+                    "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+                    "voided_at": p.voided_at.isoformat() if p.voided_at else None,
+                    "note": p.note,
+                    "order_item_ids": p_item_ids,
+                }
+            )
+
+        unalloc = [i for i in active_items if i.id not in allocated]
+        sess_groups: dict[str | None, list[models.OrderItem]] = {}
+        for item in unalloc:
+            key = _session_key_for_item(item, order)
+            sess_groups.setdefault(key, []).append(item)
+        guest_sessions = []
+        for key, gitems in sess_groups.items():
+            gids = [i.id for i in gitems if i.id is not None]
+            gamt = sum(int(i.price_cents) * int(i.quantity) for i in gitems)
+            guest_sessions.append(
+                {
+                    "guest_session_id": key,
+                    "order_item_ids": gids,
+                    "amount_cents": gamt,
+                    "item_count": len(gids),
+                }
+            )
+        guest_sessions.sort(key=lambda g: (g["guest_session_id"] is None, g["guest_session_id"] or ""))
+
+        out[oid] = {
+            "total_cents": due,
+            "delivery_fee_cents": deliv_fee,
+            "floor_surcharge_cents": surcharge,
+            "floor_surcharge_percent": surcharge_pct,
+            "recon": {
+                "amount_due_cents": due,
+                "amount_paid_cents": paid_total,
+                "amount_remaining_cents": remaining,
+                "is_fully_paid": remaining == 0 and due > 0 and order.paid_at is not None,
+                "payments": payments_json,
+                "unallocated_order_item_ids": [i.id for i in unalloc if i.id is not None],
+                "guest_sessions": guest_sessions,
+            },
+        }
+    return out
