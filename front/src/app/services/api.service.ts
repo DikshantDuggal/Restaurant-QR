@@ -2524,7 +2524,11 @@ export interface TenantSettings {
   strict_must_pay_takeaway?: boolean;
   strict_must_pay_delivery?: boolean;
   strict_must_pay_allow_override?: boolean;
-  /** Warehouse ship/adjust may go below zero when true (#588). Default false. */
+  /** Enable automatic recipe ingredient deduction on eligible orders. Default false. */
+  inventory_tracking_enabled?: boolean;
+  /** When to deduct recipe ingredients: 'on_order' (default) | 'on_paid'. */
+  inventory_deduction_policy?: 'on_order' | 'on_paid';
+  /** Warehouse ship/adjust/deduct may go below zero when true (#588). Default false. */
   inventory_allow_negative_stock?: boolean;
   currency?: string | null;
   currency_code?: string | null;

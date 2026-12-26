@@ -581,6 +581,25 @@ class InventoryTransaction(TenantMixin, table=True):
     inventory_item: InventoryItem = Relationship(back_populates="transactions")
 
 
+class InventoryOrderLedger(TenantMixin, table=True):
+    """Append-only idempotency ledger mapping order lines to ingredient deductions/reversals."""
+    __tablename__ = "inventory_order_ledger"
+
+    id: int | None = Field(default=None, primary_key=True)
+    order_id: int = Field(foreign_key="order.id", index=True)
+    order_item_id: int = Field(index=True)
+    product_id: int = Field(index=True)
+    inventory_item_id: int = Field(foreign_key="inventory_item.id", index=True)
+    warehouse_id: int | None = Field(default=None, foreign_key="warehouse.id", index=True)
+    event_type: str = Field(max_length=16)  # 'deduct' | 'reverse'
+    order_item_qty: Decimal = Field(sa_type=Numeric(12, 4))
+    quantity_base: Decimal = Field(sa_type=Numeric(12, 4))
+    notes: str | None = Field(default=None, max_length=255)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
 # ============ REQUEST/RESPONSE SCHEMAS ============
 
 class WarehouseCreate(SQLModel):
@@ -740,6 +759,15 @@ class TransferPickUpdate(SQLModel):
 class TransferPickListUpdate(SQLModel):
     """Batch update picked quantities on a draft/shipped transfer"""
     items: list[TransferPickUpdate]
+
+
+class WastageCreate(SQLModel):
+    """Dedicated wastage entry payload."""
+    inventory_item_id: int
+    quantity: Decimal
+    unit: UnitOfMeasure
+    warehouse_id: int | None = None
+    notes: str | None = None
 
 
 class ProductRecipeItemCreate(SQLModel):

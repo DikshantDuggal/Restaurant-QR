@@ -499,6 +499,21 @@ def record_payment(
         order.payment_method = settlement_payment_method(payments)
         order.status = status_after_full_payment(session, order)
         session.add(order)
+        tenant_row = session.get(models.Tenant, order.tenant_id)
+        if tenant_row and getattr(tenant_row, "inventory_tracking_enabled", False):
+            from app.inventory_service import NegativeStockNotAllowedError, sync_inventory_for_order
+
+            try:
+                sync_inventory_for_order(
+                    session,
+                    order,
+                    tenant_row,
+                    created_by_id=paid_by_user_id,
+                    trigger_event="paid",
+                )
+            except NegativeStockNotAllowedError as exc:
+                session.rollback()
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     session.commit()
     session.refresh(row)

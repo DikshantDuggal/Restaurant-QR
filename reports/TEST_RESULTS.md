@@ -62,3 +62,13 @@
 |---|---|---|---|---|
 | Phase 4 Table Transfer, RBAC & Guest Assistance Suites | `docker exec pos-back python3 -m pytest /app/tests/test_waiter_floor_phase4.py /app/tests/test_guest_assistance.py -v` | `pos-back` + PostgreSQL 18 | **PASS** | `4 passed, 240 warnings in 28.33s` (atomic table moves, `409` occupied conflict, cross-tenant `404`, strict waiter `403` boundaries, assistance lifecycle) |
 | Angular Karma Unit Suite (incl. `WaiterFloorComponent`) | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 55 SUCCESS` |
+
+---
+
+## Phase 5 Verification Run (2026-12-26 - Transactional Inventory, Recipes & Wastage)
+
+| Check / Suite | Command | Environment | Outcome | Observed Result |
+|---|---|---|---|---|
+| Phase 5 Schema Migration (`20261225103000`) | `docker exec pos-back python -m app.migrate` | `pos-back` + PostgreSQL 18 | **PASS** | `schema_version=20261225103000` (183 migrations applied) |
+| Phase 5 Inventory, Unit Conversion, Warehouse & Transfer Suites | `docker exec pos-back python3 -m pytest /app/tests/test_inventory_phase5.py /app/tests/test_inventory_unit_conversion.py /app/tests/test_inventory_warehouses.py /app/tests/test_inventory_transfers.py -v` | `pos-back` + PostgreSQL 18 | **PASS** | `19 passed, 241 warnings in 19.24s` (idempotency, cancel/unmark reversals, `on_paid`, wastage, concurrent race guard, cross-tenant `404`) |
+| Angular Karma Unit Suite (incl. `RecipesComponent`) | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 56 SUCCESS` |

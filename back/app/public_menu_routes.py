@@ -26,7 +26,7 @@ from .api_errors import api_error_payload
 from .contact_validation import normalize_email_address
 from .course_pacing import line_pacing_fields
 from .db import get_session
-from .inventory_service import deduct_inventory_for_order
+from .inventory_service import NegativeStockNotAllowedError, deduct_inventory_for_order, sync_inventory_for_order
 from .kitchen_stations_util import initial_order_item_status, product_skips_kitchen
 from .language_service import get_requested_language as _get_requested_language
 from .line_modifiers import line_modifiers_equal, validate_and_normalize_line_modifiers
@@ -1748,6 +1748,19 @@ def create_order(
     recompute_order_status_preserving_payment(order, list(all_items))
     logger.debug("Recomputed order status from items: %s", order.status.value)
     
+    session.flush()
+
+    # Auto-deduct inventory atomically before commit so disallowed negative stock aborts cleanly
+    tenant = session.get(models.Tenant, table.tenant_id)
+    if tenant and getattr(tenant, "inventory_tracking_enabled", False):
+        try:
+            deduct_inventory_for_order(session, order, tenant)
+        except NegativeStockNotAllowedError as exc:
+            session.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as e:
+            logger.warning(f"Inventory deduction warning for order #{order.id}: {e}")
+
     session.commit()
     session.refresh(order)
 
@@ -1757,17 +1770,6 @@ def create_order(
         platform_activation_svc.claim_activation_event_best_effort(
             table.tenant_id, platform_activation_svc.EVENT_FIRST_ORDER
         )
-
-    # Auto-deduct inventory if enabled for tenant
-    tenant = session.get(models.Tenant, table.tenant_id)
-    if tenant and getattr(tenant, "inventory_tracking_enabled", False):
-        try:
-            deduct_inventory_for_order(session, order, tenant)
-            session.commit()
-            logger.info(f"Inventory deducted for order #{order.id}")
-        except Exception as e:
-            # Log but don't fail the order - inventory can go negative
-            logger.warning(f"Inventory deduction warning for order #{order.id}: {e}")
 
     # Publish to Redis for real-time updates
     publish_order_update(table.tenant_id, {

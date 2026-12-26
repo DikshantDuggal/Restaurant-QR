@@ -33,6 +33,7 @@ from .inventory_models import (
     InventoryTransaction,
     InventoryValuationResponse,
     ProductCostResponse,
+    WastageCreate,
     ProductRecipe,
     ProductRecipeItemCreate,
     ProductRecipeUpdate,
@@ -68,6 +69,7 @@ from .inventory_service import (
     build_transfer_pick_list,
     calculate_fifo_valuation,
     calculate_product_cost,
+    convert_to_base_unit,
     cancel_warehouse_transfer,
     create_warehouse_transfer,
     generate_po_number,
@@ -1166,11 +1168,19 @@ def update_product_recipe(
     for item_data in recipe_update.items:
         # Validate inventory item
         inv_item = session.get(InventoryItem, item_data.inventory_item_id)
-        if not inv_item or inv_item.tenant_id != current_user.tenant_id:
+        if not inv_item or inv_item.tenant_id != current_user.tenant_id or inv_item.is_deleted:
             raise HTTPException(
                 status_code=404,
                 detail=f"Inventory item {item_data.inventory_item_id} not found"
             )
+        if Decimal(str(item_data.quantity_required)) <= 0:
+            raise HTTPException(status_code=400, detail="quantity_required must be positive")
+        if Decimal(str(item_data.waste_percentage or 0)) < 0:
+            raise HTTPException(status_code=400, detail="waste_percentage cannot be negative")
+        try:
+            convert_to_base_unit(Decimal("1"), item_data.unit, inv_item)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         
         recipe_item = ProductRecipe(
             tenant_id=current_user.tenant_id,
@@ -1662,4 +1672,46 @@ def get_available_units(
             }
             for unit in UnitOfMeasure
         ]
+    }
+
+
+@router.post("/wastage")
+@admin_user_limit()
+def record_inventory_wastage(
+    request: Request,
+    response: Response,
+    payload: WastageCreate,
+    current_user: Annotated[models.User, Depends(require_permission(Permission.INVENTORY_WRITE))],
+    session: Session = Depends(get_session),
+):
+    """Dedicated wastage recording endpoint (spoilage, prep trim, breakage) preserving ledger."""
+    if payload.quantity <= 0:
+        raise HTTPException(status_code=400, detail="Wastage quantity must be positive")
+    item = session.get(InventoryItem, payload.inventory_item_id)
+    if not item or item.tenant_id != current_user.tenant_id or item.is_deleted:
+        raise HTTPException(status_code=404, detail="Inventory item not found")
+    try:
+        txn = adjust_stock(
+            session=session,
+            inventory_item=item,
+            quantity=payload.quantity,
+            unit=payload.unit,
+            adjustment_type=TransactionType.waste,
+            notes=payload.notes or "Wastage recorded",
+            created_by_id=current_user.id,
+            warehouse_id=payload.warehouse_id,
+        )
+    except NegativeStockNotAllowedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    return {
+        "status": "recorded",
+        "transaction_id": txn.id,
+        "inventory_item_id": item.id,
+        "new_quantity": float(item.current_quantity),
+        "unit": item.unit.value,
+        "warehouse_id": txn.warehouse_id,
+        "total_cost_cents": txn.total_cost_cents,
     }

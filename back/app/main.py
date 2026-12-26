@@ -168,13 +168,46 @@ from .tse_service import (
     maybe_sign_storno_after_unmark,
     tse_transaction_public_dict,
 )
-from .inventory_service import deduct_inventory_for_order
+from .inventory_service import (
+    NegativeStockNotAllowedError,
+    deduct_inventory_for_order,
+    sync_inventory_for_order,
+)
 from . import inventory_models
 from . import table_cart as table_cart_svc
 from .translation_service import TranslationService
 from .messages import get_message
 from .api_errors import api_error_payload
 from .svg_sanitize import SvgSanitizeError, sanitize_svg
+
+
+def _sync_order_inventory(
+    session: Session,
+    order: models.Order,
+    *,
+    actor_user_id: int | None = None,
+    trigger: str = "order",
+    enforce_negative: bool = True,
+) -> None:
+    """Keep order ingredient stock synchronized with items, cancellations, and policy."""
+    tenant_row = session.get(models.Tenant, order.tenant_id)
+    if not tenant_row:
+        return
+    try:
+        sync_inventory_for_order(
+            session,
+            order,
+            tenant_row,
+            created_by_id=actor_user_id,
+            trigger_event=trigger,
+        )
+    except NegativeStockNotAllowedError as exc:
+        if enforce_negative:
+            session.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logging.getLogger(__name__).warning(
+            "Inventory negative-stock warning order_id=%s: %s", order.id, exc
+        )
 
 # Minimum advance booking for public (unauthenticated) reservations
 RESERVATION_PUBLIC_MIN_LEAD_MINUTES = 10
@@ -6076,6 +6109,13 @@ def update_order_status(
                 session.add(item)
     
     session.add(order)
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger=f"status_{status_update.status.value}",
+        enforce_negative=False,
+    )
     session.commit()
 
     # Publish status update
@@ -6206,6 +6246,9 @@ def mark_order_paid(
                 "tip_percent_applied": tip_pct,
                 "tip_amount_cents": tip_amt,
             },
+        )
+        _sync_order_inventory(
+            session, order, actor_user_id=current_user.id, trigger="paid"
         )
         session.commit()
         session.refresh(order)
@@ -6675,6 +6718,9 @@ def finish_order(
         ) or method
         order.status = order_pay_svc.status_after_full_payment(session, order)
         session.add(order)
+        _sync_order_inventory(
+            session, order, actor_user_id=current_user.id, trigger="paid"
+        )
         session.commit()
         session.refresh(order)
         recon = order_pay_svc.reconciliation_dict(session, order)
@@ -6836,6 +6882,13 @@ def unmark_order_paid(
             "new_status": order.status.value,
         },
     )
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger="unmark_paid",
+        enforce_negative=False,
+    )
     session.commit()
 
     table = session.exec(select(models.Table).where(models.Table.id == order.table_id)).first()
@@ -6923,6 +6976,13 @@ def delete_order(
             "previous_table_id": previous_table_id,
             "affects_reports": affects_reports,
         },
+    )
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger="soft_delete",
+        enforce_negative=False,
     )
     session.commit()
     logging.getLogger(__name__).info(
@@ -8261,6 +8321,13 @@ def cancel_order_item_staff(
             "reason": (cancel_data.reason or "")[:200] or None,
         },
     )
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger="item_cancel_staff",
+        enforce_negative=False,
+    )
     session.commit()
     
     # Calculate new total
@@ -8396,6 +8463,12 @@ def update_order_item_staff(
                 "previous_status": previous_status,
             },
         )
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger="item_update_staff",
+    )
     session.commit()
     
     # Calculate new total
@@ -8680,6 +8753,12 @@ def replace_order_item_staff(
             "new_status": item.status.value if item.status else None,
         },
     )
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger="item_replace_staff",
+    )
     session.commit()
 
     active_items = [
@@ -8784,6 +8863,13 @@ def remove_order_item_staff(
             "previous_status": previous_item_status,
             "reason": (reason or "").strip()[:200] or None,
         },
+    )
+    _sync_order_inventory(
+        session,
+        order,
+        actor_user_id=current_user.id,
+        trigger="item_remove_staff",
+        enforce_negative=False,
     )
     session.commit()
     
@@ -8901,6 +8987,7 @@ def remove_order_item(
     recompute_order_status_preserving_payment(order, list(all_items))
     
     session.add(order)
+    _sync_order_inventory(session, order, trigger="item_remove_guest", enforce_negative=False)
     session.commit()
     
     # Calculate new total (exclude removed items)
@@ -8994,6 +9081,7 @@ def update_order_item_quantity(
     recompute_order_status_preserving_payment(order, list(all_items))
     
     session.add(order)
+    _sync_order_inventory(session, order, trigger="item_qty_guest")
     session.commit()
     
     # Calculate new total (exclude items removed by customer OR staff)
@@ -9082,6 +9170,7 @@ def cancel_order(
         table.active_order_id = None
         session.add(table)
 
+    _sync_order_inventory(session, order, trigger="order_cancel_guest", enforce_negative=False)
     session.commit()
 
     # Publish update

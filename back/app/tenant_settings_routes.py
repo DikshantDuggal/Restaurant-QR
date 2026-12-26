@@ -364,6 +364,16 @@ def update_tenant_settings(
         tenant.immediate_payment_required = tenant_update.immediate_payment_required
     if tenant_update.strict_must_pay_to_close is not None:
         tenant.strict_must_pay_to_close = bool(tenant_update.strict_must_pay_to_close)
+    if tenant_update.inventory_tracking_enabled is not None:
+        tenant.inventory_tracking_enabled = bool(tenant_update.inventory_tracking_enabled)
+    if tenant_update.inventory_deduction_policy is not None:
+        policy = tenant_update.inventory_deduction_policy.strip().lower()
+        if policy not in ("on_order", "on_paid"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid inventory_deduction_policy. Allowed: on_order, on_paid",
+            )
+        tenant.inventory_deduction_policy = policy
     if tenant_update.inventory_allow_negative_stock is not None:
         tenant.inventory_allow_negative_stock = bool(
             tenant_update.inventory_allow_negative_stock

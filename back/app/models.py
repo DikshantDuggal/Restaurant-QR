@@ -172,10 +172,14 @@ class Tenant(SQLModel, table=True):
     # Owner onboarding checklist (#463): explicit cash-only path (no Stripe/Revolut)
     cash_only_payments_ack: bool = Field(default=False)
 
-    # Inventory Management (commented out - migration not applied)
-    # inventory_tracking_enabled: bool = Field(
-    #     default=False
-    # )  # Enable auto-deduction on orders
+    # Inventory Management
+    inventory_tracking_enabled: bool = Field(
+        default=False
+    )  # Enable automatic recipe ingredient deduction on orders
+    inventory_deduction_policy: str = Field(
+        default="on_order",
+        max_length=24,
+    )  # 'on_order' (deduct on submission/add-items) | 'on_paid' (deduct on payment settlement)
 
     # Warehouse transfers / adjust (#588): allow location qty below zero (default off)
     inventory_allow_negative_stock: bool = Field(default=False)
@@ -2693,7 +2697,8 @@ class TenantUpdate(SQLModel):
     revolut_merchant_secret: str | None = None
     revolut_webhook_secret: str | None = None
     cash_only_payments_ack: bool | None = None
-    # inventory_tracking_enabled: bool | None = None  # Commented out - migration not applied
+    inventory_tracking_enabled: bool | None = None
+    inventory_deduction_policy: str | None = None
     inventory_allow_negative_stock: bool | None = None
 
     # Location verification settings

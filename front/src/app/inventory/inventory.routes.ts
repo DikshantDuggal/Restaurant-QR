@@ -15,6 +15,10 @@ export const INVENTORY_ROUTES: Routes = [
         loadComponent: () => import('./inventory-items/inventory-items.component').then((m) => m.InventoryItemsComponent),
     },
     {
+        path: 'recipes',
+        loadComponent: () => import('./recipes/recipes.component').then((m) => m.RecipesComponent),
+    },
+    {
         path: 'suppliers',
         loadComponent: () => import('./suppliers/suppliers.component').then((m) => m.SuppliersComponent),
     },

@@ -40,11 +40,11 @@ Status Legend:
 ## Area D - Inventory & Recipe Management
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Product stock & low-stock alerts | `PARTIAL (EXISTING BASELINE)` | Preserve & ensure low-stock dashboard visibility | PARTIAL (EXISTING BASELINE) |
-| Warehouses, suppliers, POs, transfers, units, batches | `PARTIAL (EXISTING BASELINE)` | Unit conversion verified; warehouse stock sync needs fixing on order deduct | PARTIAL (EXISTING BASELINE) |
-| Enable `inventory_tracking_enabled` + negative stock guard | `BROKEN` | Restore `inventory_tracking_enabled` column + migration + Settings UI toggle + `allow_negative_stock` check | NOT STARTED |
-| Transaction-safe recipe deduction, idempotency, cancellations/refunds | `BROKEN` | Item-level idempotency ledger, `FOR UPDATE` locking, default-warehouse sync, wastage tracking, cancel/refund reversal | NOT STARTED |
-| Recipe Management UI (link products -> ingredients/qty/units) | `NOT STARTED` | Build Angular Recipe & Food Cost editor + wire `InventoryService` recipe endpoints | NOT STARTED |
+| Product stock & low-stock alerts | `PARTIAL (EXISTING BASELINE)` | Preserved low-stock threshold alerts, public stock payloads, and warehouse levels | COMPLETE & VERIFIED |
+| Warehouses, suppliers, POs, transfers, units, batches | `PARTIAL (EXISTING BASELINE)` | Unit conversions, multi-warehouse stock sync on order deduct, and pick lists verified (`test_inventory_warehouses.py`, `test_inventory_transfers.py`) | COMPLETE & VERIFIED |
+| Enable `inventory_tracking_enabled` + negative stock guard | `BROKEN` | Added `20261225103000` migration (`inventory_tracking_enabled`, `inventory_deduction_policy`), Settings API & UI switches, and atomic negative stock guard (`400`) | COMPLETE & VERIFIED |
+| Transaction-safe recipe deduction, idempotency, cancellations/refunds | `BROKEN` | Implemented `inventory_order_ledger`, sorted `FOR UPDATE` locking, default warehouse sync, `POST /inventory/wastage`, and automatic cancel/remove/qty/unmark reversals (`test_inventory_phase5.py`) | COMPLETE & VERIFIED |
+| Recipe Management UI (link products -> ingredients/qty/units) | `NOT STARTED` | Built `RecipesComponent` (`/inventory/recipes`) with compatible unit filtering, waste %, and live cost/margin preview + hub/sidebar navigation (`recipes.component.spec.ts`) | COMPLETE & VERIFIED |
 
 ## Area E - Reports & Analytics
 | Requirement | Baseline State | Target Work | Status |

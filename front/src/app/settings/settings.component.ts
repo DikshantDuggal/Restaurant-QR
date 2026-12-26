@@ -2392,6 +2392,41 @@ import {
                     </div>
                   }
 
+                  <div class="form-group checkbox-row" data-testid="settings-inventory-tracking">
+                    <label class="switch">
+                      <input type="checkbox" [(ngModel)]="formData.inventory_tracking_enabled" name="inventory_tracking_enabled">
+                      <span class="slider round"></span>
+                    </label>
+                    <div>
+                      <label class="check-label">{{ 'SETTINGS.INVENTORY_TRACKING' | translate }}</label>
+                      <p class="hint">{{ 'SETTINGS.INVENTORY_TRACKING_HINT' | translate }}</p>
+                    </div>
+                  </div>
+                  @if (formData.inventory_tracking_enabled) {
+                    <div class="form-group" style="margin-left: 1.5rem;" data-testid="settings-inventory-policy">
+                      <label for="inventoryDeductionPolicy">{{ 'SETTINGS.INVENTORY_DEDUCTION_POLICY' | translate }}</label>
+                      <select
+                        id="inventoryDeductionPolicy"
+                        class="form-control"
+                        [(ngModel)]="formData.inventory_deduction_policy"
+                        name="inventory_deduction_policy"
+                      >
+                        <option value="on_order">{{ 'SETTINGS.INVENTORY_POLICY_ON_ORDER' | translate }}</option>
+                        <option value="on_paid">{{ 'SETTINGS.INVENTORY_POLICY_ON_PAID' | translate }}</option>
+                      </select>
+                    </div>
+                    <div class="form-group checkbox-row" style="margin-left: 1.5rem;" data-testid="settings-inventory-allow-negative">
+                      <label class="switch">
+                        <input type="checkbox" [(ngModel)]="formData.inventory_allow_negative_stock" name="inventory_allow_negative_stock">
+                        <span class="slider round"></span>
+                      </label>
+                      <div>
+                        <label class="check-label">{{ 'INVENTORY.TRANSFERS.ALLOW_NEGATIVE' | translate }}</label>
+                        <p class="hint">{{ 'INVENTORY.TRANSFERS.ALLOW_NEGATIVE_HINT' | translate }}</p>
+                      </div>
+                    </div>
+                  }
+
                   <p class="hint" data-testid="settings-access-rights-payments-hint">
                     {{ 'SETTINGS.ACCESS_RIGHTS_PAYMENTS_HINT' | translate }}
                     <button type="button" class="link-btn" (click)="selectSection('access-rights')">
@@ -4891,6 +4926,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
     unmark_paid_managers_only: true,
     unmark_paid_roles: ['owner', 'admin'] as string[],
     delete_paid_orders_owner_only: true,
+    inventory_tracking_enabled: false,
+    inventory_deduction_policy: 'on_order' as 'on_order' | 'on_paid',
+    inventory_allow_negative_stock: false,
     timezone: null,
     country_code: null,
     smtp_host: null,
@@ -5300,6 +5338,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
             settings.unmark_paid_managers_only ?? true,
           ),
           delete_paid_orders_owner_only: settings.delete_paid_orders_owner_only ?? true,
+          inventory_tracking_enabled: !!settings.inventory_tracking_enabled,
+          inventory_deduction_policy:
+            settings.inventory_deduction_policy === 'on_paid' ? 'on_paid' : 'on_order',
+          inventory_allow_negative_stock: !!settings.inventory_allow_negative_stock,
           timezone: settings.timezone || null,
           country_code: settings.country_code ?? null,
           smtp_host: settings.smtp_host ?? null,
@@ -6799,6 +6841,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
       unmarkRoles.includes('admin') && !unmarkRoles.includes('waiter');
     updateData.delete_paid_orders_owner_only =
       this.formData.delete_paid_orders_owner_only ?? true;
+    updateData.inventory_tracking_enabled = !!this.formData.inventory_tracking_enabled;
+    updateData.inventory_deduction_policy =
+      this.formData.inventory_deduction_policy === 'on_paid' ? 'on_paid' : 'on_order';
+    updateData.inventory_allow_negative_stock = !!this.formData.inventory_allow_negative_stock;
 
     updateData.ui_modules = {
       ...DEFAULT_TENANT_UI_MODULES,

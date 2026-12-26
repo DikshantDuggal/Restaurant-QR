@@ -218,16 +218,20 @@ def add_items_to_open_order_offline(
     except Exception:
         pass
 
-    # Inventory for unpaid add-item follows online menu path (best-effort).
-    try:
-        tenant = session.get(models.Tenant, tenant_id)
-        if tenant and getattr(tenant, "inventory_tracking_enabled", False):
-            from app.inventory_service import deduct_inventory_for_order
+    # Inventory for unpaid add-item follows online menu path.
+    tenant = session.get(models.Tenant, tenant_id)
+    if tenant and getattr(tenant, "inventory_tracking_enabled", False):
+        from fastapi import HTTPException
+        from app.inventory_service import NegativeStockNotAllowedError, deduct_inventory_for_order
 
+        try:
             deduct_inventory_for_order(session, order, tenant)
             session.commit()
-    except Exception:
-        pass
+        except NegativeStockNotAllowedError as exc:
+            session.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception:
+            pass
 
     return order, {
         "status": "created" if not force else "forced",
@@ -454,15 +458,19 @@ def create_offline_cash_order(
         except Exception:
             pass
 
-        try:
-            tenant = session.get(models.Tenant, tenant_id)
-            if tenant and getattr(tenant, "inventory_tracking_enabled", False):
-                from app.inventory_service import deduct_inventory_for_order
+        tenant = session.get(models.Tenant, tenant_id)
+        if tenant and getattr(tenant, "inventory_tracking_enabled", False):
+            from fastapi import HTTPException
+            from app.inventory_service import NegativeStockNotAllowedError, deduct_inventory_for_order
 
+            try:
                 deduct_inventory_for_order(session, order, tenant)
                 session.commit()
-        except Exception:
-            pass
+            except NegativeStockNotAllowedError as exc:
+                session.rollback()
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception:
+                pass
 
     return order, {
         "status": "created",

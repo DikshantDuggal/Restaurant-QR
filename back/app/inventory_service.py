@@ -18,6 +18,7 @@ from . import models
 from .inventory_models import (
     InventoryBatch,
     InventoryItem,
+    InventoryOrderLedger,
     InventoryTransaction,
     ProductRecipe,
     PurchaseOrder,
@@ -149,20 +150,34 @@ def adjust_warehouse_stock(
     warehouse_id: int,
     inventory_item_id: int,
     delta: Decimal,
+    seed_if_untracked: Decimal | None = None,
 ) -> WarehouseStock:
-    """Apply a signed quantity delta to warehouse_stock (creates row if missing)."""
+    """Apply a signed quantity delta to warehouse_stock (creates row if missing, row-locked)."""
     statement = (
         select(WarehouseStock)
         .where(WarehouseStock.warehouse_id == warehouse_id)
         .where(WarehouseStock.inventory_item_id == inventory_item_id)
+        .with_for_update()
     )
     row = session.exec(statement).first()
     if not row:
+        start_qty = Decimal("0")
+        if seed_if_untracked is not None:
+            has_any_wh = (
+                session.exec(
+                    select(WarehouseStock.id).where(
+                        WarehouseStock.inventory_item_id == inventory_item_id
+                    )
+                ).first()
+                is not None
+            )
+            if not has_any_wh:
+                start_qty = Decimal(str(seed_if_untracked))
         row = WarehouseStock(
             tenant_id=tenant_id,
             warehouse_id=warehouse_id,
             inventory_item_id=inventory_item_id,
-            quantity=Decimal("0"),
+            quantity=start_qty,
         )
     row.quantity = (row.quantity or Decimal("0")) + delta
     row.updated_at = datetime.now(timezone.utc)
@@ -253,43 +268,79 @@ def deduct_from_batches_fifo(
     order_id: int | None = None,
     notes: str | None = None,
     created_by_id: int | None = None,
+    warehouse: Warehouse | None = None,
+    allow_negative: bool = True,
 ) -> list[InventoryTransaction]:
     """
-    Deduct stock using FIFO from oldest batches.
-    Allows negative stock (creates warning).
-    Returns list of transactions created.
+    Deduct stock using FIFO from oldest batches with row locking.
+    Syncs WarehouseStock if warehouse is supplied and enforces allow_negative.
     """
-    transactions = []
-    remaining_to_deduct = quantity_in_base_unit
-    
-    # Get batches with remaining quantity, ordered by received_at (oldest first)
+    wh_id = warehouse.id if warehouse else None
+    wh_name = warehouse.name if warehouse else "Default"
+    qty_needed = Decimal(str(quantity_in_base_unit)).quantize(Decimal("0.0001"))
+    if qty_needed <= 0:
+        return []
+
+    prior_wh_qty: Decimal | None = None
+    if warehouse is not None:
+        has_any_wh = (
+            session.exec(
+                select(WarehouseStock.id).where(
+                    WarehouseStock.inventory_item_id == inventory_item.id
+                )
+            ).first()
+            is not None
+        )
+        if has_any_wh:
+            wh_row = session.exec(
+                select(WarehouseStock)
+                .where(WarehouseStock.warehouse_id == warehouse.id)
+                .where(WarehouseStock.inventory_item_id == inventory_item.id)
+                .with_for_update()
+            ).first()
+            available_for_check = Decimal(str(wh_row.quantity)) if wh_row else Decimal("0")
+        else:
+            available_for_check = Decimal(str(inventory_item.current_quantity or 0))
+            prior_wh_qty = available_for_check
+    else:
+        available_for_check = Decimal(str(inventory_item.current_quantity or 0))
+
+    if not allow_negative and qty_needed > available_for_check:
+        raise NegativeStockNotAllowedError(
+            inventory_item.name or inventory_item.sku,
+            wh_name,
+            qty_needed,
+            available_for_check,
+        )
+
+    transactions: list[InventoryTransaction] = []
+    remaining_to_deduct = qty_needed
+
     statement = (
         select(InventoryBatch)
         .where(InventoryBatch.inventory_item_id == inventory_item.id)
         .where(InventoryBatch.quantity_remaining > 0)
-        .order_by(InventoryBatch.received_at.asc())
+        .order_by(InventoryBatch.received_at.asc(), InventoryBatch.id.asc())
+        .with_for_update()
     )
     batches = list(session.exec(statement).all())
-    
+
     for batch in batches:
         if remaining_to_deduct <= 0:
             break
-        
-        # Amount to take from this batch
-        take_from_batch = min(batch.quantity_remaining, remaining_to_deduct)
-        
-        # Update batch
-        batch.quantity_remaining -= take_from_batch
+
+        take_from_batch = min(Decimal(str(batch.quantity_remaining)), remaining_to_deduct)
+        batch.quantity_remaining = Decimal(str(batch.quantity_remaining)) - take_from_batch
         session.add(batch)
-        
-        # Create transaction for this batch usage
-        new_balance = inventory_item.current_quantity - take_from_batch
+
+        new_balance = Decimal(str(inventory_item.current_quantity)) - take_from_batch
         transaction = InventoryTransaction(
             tenant_id=inventory_item.tenant_id,
             inventory_item_id=inventory_item.id,
             batch_id=batch.id,
+            warehouse_id=batch.warehouse_id or wh_id,
             transaction_type=transaction_type,
-            quantity=-take_from_batch,  # Negative for deduction
+            quantity=-take_from_batch,
             unit=inventory_item.unit,
             unit_cost_cents=batch.cost_per_unit_cents,
             total_cost_cents=int(take_from_batch * batch.cost_per_unit_cents),
@@ -300,34 +351,331 @@ def deduct_from_batches_fifo(
         )
         session.add(transaction)
         transactions.append(transaction)
-        
-        # Update running balance
+
         inventory_item.current_quantity = new_balance
         remaining_to_deduct -= take_from_batch
-    
-    # If still have remaining to deduct (no more batches), allow negative stock
+
     if remaining_to_deduct > 0:
-        new_balance = inventory_item.current_quantity - remaining_to_deduct
+        new_balance = Decimal(str(inventory_item.current_quantity)) - remaining_to_deduct
         transaction = InventoryTransaction(
             tenant_id=inventory_item.tenant_id,
             inventory_item_id=inventory_item.id,
-            batch_id=None,  # No batch - negative stock
+            batch_id=None,
+            warehouse_id=wh_id,
             transaction_type=transaction_type,
             quantity=-remaining_to_deduct,
             unit=inventory_item.unit,
-            unit_cost_cents=inventory_item.average_cost_cents,  # Use average when no batch
+            unit_cost_cents=inventory_item.average_cost_cents,
             total_cost_cents=int(remaining_to_deduct * inventory_item.average_cost_cents),
             balance_after=new_balance,
             order_id=order_id,
-            notes=f"{notes or ''} [NEGATIVE STOCK]".strip(),
+            notes=f"{notes or ''} [UNBATCHED/NEGATIVE]".strip(),
             created_by_id=created_by_id,
         )
         session.add(transaction)
         transactions.append(transaction)
         inventory_item.current_quantity = new_balance
-    
+
+    if warehouse is not None:
+        adjust_warehouse_stock(
+            session,
+            tenant_id=inventory_item.tenant_id,
+            warehouse_id=warehouse.id,
+            inventory_item_id=inventory_item.id,
+            delta=-qty_needed,
+            seed_if_untracked=prior_wh_qty,
+        )
+
+    inventory_item.updated_at = datetime.now(timezone.utc)
     session.add(inventory_item)
     return transactions
+
+
+def _reverse_order_ingredient_deduction(
+    session: Session,
+    *,
+    inventory_item: InventoryItem,
+    quantity_in_base: Decimal,
+    order_id: int,
+    notes: str,
+    created_by_id: int | None,
+    warehouse: Warehouse | None,
+) -> InventoryTransaction:
+    """Restore ingredient stock (and recent order batches when present) with immutable ledger tx."""
+    restore_qty = Decimal(str(quantity_in_base)).quantize(Decimal("0.0001"))
+    if restore_qty <= 0:
+        raise ValueError("Reversal quantity must be positive")
+
+    prior_wh_qty = Decimal(str(inventory_item.current_quantity or 0))
+    remaining_restore = restore_qty
+    recent_sale_txs = list(
+        session.exec(
+            select(InventoryTransaction)
+            .where(InventoryTransaction.tenant_id == inventory_item.tenant_id)
+            .where(InventoryTransaction.order_id == order_id)
+            .where(InventoryTransaction.inventory_item_id == inventory_item.id)
+            .where(InventoryTransaction.transaction_type == TransactionType.sale)
+            .where(InventoryTransaction.batch_id.is_not(None))
+            .order_by(InventoryTransaction.id.desc())
+        ).all()
+    )
+    for tx in recent_sale_txs:
+        if remaining_restore <= 0:
+            break
+        batch = session.exec(
+            select(InventoryBatch)
+            .where(InventoryBatch.id == tx.batch_id)
+            .with_for_update()
+        ).first()
+        if not batch:
+            continue
+        room = Decimal(str(batch.quantity_received)) - Decimal(str(batch.quantity_remaining))
+        if room <= 0:
+            continue
+        put_back = min(room, remaining_restore)
+        batch.quantity_remaining = Decimal(str(batch.quantity_remaining)) + put_back
+        session.add(batch)
+        remaining_restore -= put_back
+
+    new_balance = Decimal(str(inventory_item.current_quantity)) + restore_qty
+    inventory_item.current_quantity = new_balance
+    inventory_item.updated_at = datetime.now(timezone.utc)
+    session.add(inventory_item)
+
+    if warehouse is not None:
+        adjust_warehouse_stock(
+            session,
+            tenant_id=inventory_item.tenant_id,
+            warehouse_id=warehouse.id,
+            inventory_item_id=inventory_item.id,
+            delta=restore_qty,
+            seed_if_untracked=prior_wh_qty,
+        )
+
+    txn = InventoryTransaction(
+        tenant_id=inventory_item.tenant_id,
+        inventory_item_id=inventory_item.id,
+        batch_id=None,
+        warehouse_id=warehouse.id if warehouse else None,
+        transaction_type=TransactionType.adjustment_add,
+        quantity=restore_qty,
+        unit=inventory_item.unit,
+        unit_cost_cents=inventory_item.average_cost_cents,
+        total_cost_cents=int(restore_qty * inventory_item.average_cost_cents),
+        balance_after=new_balance,
+        order_id=order_id,
+        notes=notes,
+        created_by_id=created_by_id,
+    )
+    session.add(txn)
+    return txn
+
+
+def sync_inventory_for_order(
+    session: Session,
+    order: models.Order,
+    tenant: models.Tenant,
+    created_by_id: int | None = None,
+    trigger_event: str = "order",
+) -> list[InventoryTransaction]:
+    """
+    Idempotent, transaction-safe synchronization of recipe inventory for an order.
+
+    - Uses inventory_order_ledger to ensure repeated calls never double-deduct.
+    - Respects tenant.inventory_tracking_enabled and inventory_deduction_policy ('on_order' | 'on_paid').
+    - Row-locks InventoryItem and WarehouseStock in deterministic ID order to avoid race conditions.
+    - Enforces tenant.inventory_allow_negative_stock (raises NegativeStockNotAllowedError when disallowed).
+    - Reverses previously deducted quantities when items are removed/cancelled, qty drops,
+      an order is cancelled/soft-deleted, or unmark-paid occurs under 'on_paid' policy.
+    """
+    if order.id is None:
+        return []
+
+    session.flush()
+    ledger_rows = list(
+        session.exec(
+            select(InventoryOrderLedger)
+            .where(InventoryOrderLedger.tenant_id == tenant.id)
+            .where(InventoryOrderLedger.order_id == order.id)
+            .order_by(InventoryOrderLedger.id.asc())
+        ).all()
+    )
+
+    tracking_on = bool(getattr(tenant, "inventory_tracking_enabled", False))
+    if not tracking_on and not ledger_rows:
+        return []
+
+    policy = (getattr(tenant, "inventory_deduction_policy", None) or "on_order").strip().lower()
+    order_inactive = (
+        order.status == models.OrderStatus.cancelled
+        or order.deleted_at is not None
+    )
+    is_paid = (order.paid_at is not None or order.status == models.OrderStatus.paid)
+    should_deduct_active = (
+        tracking_on
+        and not order_inactive
+        and (policy != "on_paid" or is_paid)
+    )
+
+    order_items = list(
+        session.exec(
+            select(models.OrderItem)
+            .where(models.OrderItem.order_id == order.id)
+            .order_by(models.OrderItem.id.asc())
+        ).all()
+    )
+    item_by_id = {it.id: it for it in order_items if it.id is not None}
+
+    # Aggregate net deducted qty & base qty per (order_item_id, inventory_item_id)
+    deducted_order_qty: dict[tuple[int, int], Decimal] = {}
+    deducted_base_qty: dict[tuple[int, int], Decimal] = {}
+    product_id_by_key: dict[tuple[int, int], int] = {}
+    for row in ledger_rows:
+        key = (row.order_item_id, row.inventory_item_id)
+        product_id_by_key[key] = row.product_id
+        sign = Decimal("1") if row.event_type == "deduct" else Decimal("-1")
+        deducted_order_qty[key] = deducted_order_qty.get(key, Decimal("0")) + sign * Decimal(str(row.order_item_qty))
+        deducted_base_qty[key] = deducted_base_qty.get(key, Decimal("0")) + sign * Decimal(str(row.quantity_base))
+
+    # Build desired state from recipes on all order items
+    desired_by_key: dict[tuple[int, int], tuple[Decimal, Decimal, UnitOfMeasure, Decimal, int, str]] = {}
+    for it in order_items:
+        if it.id is None:
+            continue
+        item_inactive = bool(
+            it.removed_by_customer
+            or it.removed_by_user_id is not None
+            or it.status == models.OrderItemStatus.cancelled
+        )
+        target_order_qty = (
+            Decimal(str(it.quantity or 0))
+            if (should_deduct_active and not item_inactive)
+            else Decimal("0")
+        )
+        recipe_items = get_recipe_for_product(session, it.product_id, tenant.id)
+        for ri in recipe_items:
+            key = (it.id, ri.inventory_item_id)
+            desired_by_key[key] = (
+                target_order_qty,
+                Decimal(str(ri.quantity_required)),
+                ri.unit,
+                Decimal(str(ri.waste_percentage or 0)),
+                it.product_id,
+                it.product_name,
+            )
+
+    all_keys = sorted(set(desired_by_key.keys()) | set(deducted_order_qty.keys()))
+    if not all_keys:
+        return []
+
+    inv_ids_needed = sorted({k[1] for k in all_keys})
+    locked_items: dict[int, InventoryItem] = {}
+    for iid in inv_ids_needed:
+        inv_obj = session.exec(
+            select(InventoryItem)
+            .where(InventoryItem.id == iid)
+            .where(InventoryItem.tenant_id == tenant.id)
+            .with_for_update()
+        ).first()
+        if inv_obj and not inv_obj.is_deleted:
+            locked_items[iid] = inv_obj
+
+    default_wh = get_or_create_default_warehouse(session, tenant.id)
+    allow_negative = bool(getattr(tenant, "inventory_allow_negative_stock", False))
+    all_transactions: list[InventoryTransaction] = []
+
+    for order_item_id, inv_item_id in all_keys:
+        inv_item = locked_items.get(inv_item_id)
+        if not inv_item:
+            continue
+
+        already_qty = deducted_order_qty.get((order_item_id, inv_item_id), Decimal("0"))
+        already_base = deducted_base_qty.get((order_item_id, inv_item_id), Decimal("0"))
+
+        if (order_item_id, inv_item_id) in desired_by_key:
+            target_qty, qty_req, r_unit, waste_pct, prod_id, prod_name = desired_by_key[(order_item_id, inv_item_id)]
+        else:
+            it_obj = item_by_id.get(order_item_id)
+            prod_id = product_id_by_key.get((order_item_id, inv_item_id), it_obj.product_id if it_obj else 0)
+            prod_name = it_obj.product_name if it_obj else f"Product #{prod_id}"
+            target_qty = Decimal("0")
+            qty_req = Decimal("0")
+            r_unit = inv_item.unit
+            waste_pct = Decimal("0")
+
+        delta_order_qty = target_qty - already_qty
+        if delta_order_qty == Decimal("0"):
+            continue
+
+        if delta_order_qty > Decimal("0"):
+            waste_mult = Decimal("1") + (waste_pct / Decimal("100"))
+            qty_needed_recipe = qty_req * delta_order_qty * waste_mult
+            qty_in_base = convert_to_base_unit(qty_needed_recipe, r_unit, inv_item).quantize(Decimal("0.0001"))
+            if qty_in_base <= 0:
+                continue
+            txs = deduct_from_batches_fifo(
+                session=session,
+                inventory_item=inv_item,
+                quantity_in_base_unit=qty_in_base,
+                transaction_type=TransactionType.sale,
+                order_id=order.id,
+                notes=f"Order #{order.id} ({trigger_event}) - {prod_name}",
+                created_by_id=created_by_id,
+                warehouse=default_wh,
+                allow_negative=allow_negative,
+            )
+            all_transactions.extend(txs)
+            session.add(
+                InventoryOrderLedger(
+                    tenant_id=tenant.id,
+                    order_id=order.id,
+                    order_item_id=order_item_id,
+                    product_id=prod_id,
+                    inventory_item_id=inv_item_id,
+                    warehouse_id=default_wh.id,
+                    event_type="deduct",
+                    order_item_qty=delta_order_qty,
+                    quantity_base=qty_in_base,
+                    notes=f"{trigger_event}: {prod_name}"[:250],
+                )
+            )
+        else:
+            # Reverse partial or full deduction without exceeding previously deducted base stock.
+            reverse_order_qty = min(-delta_order_qty, already_qty)
+            if reverse_order_qty <= 0 or already_qty <= 0 or already_base <= 0:
+                continue
+            if target_qty <= 0:
+                restore_base = already_base
+            else:
+                restore_base = ((already_base * reverse_order_qty) / already_qty).quantize(Decimal("0.0001"))
+            if restore_base <= 0:
+                continue
+            rev_txn = _reverse_order_ingredient_deduction(
+                session=session,
+                inventory_item=inv_item,
+                quantity_in_base=restore_base,
+                order_id=order.id,
+                notes=f"Reversal for Order #{order.id} ({trigger_event}) - {prod_name}",
+                created_by_id=created_by_id,
+                warehouse=default_wh,
+            )
+            all_transactions.append(rev_txn)
+            session.add(
+                InventoryOrderLedger(
+                    tenant_id=tenant.id,
+                    order_id=order.id,
+                    order_item_id=order_item_id,
+                    product_id=prod_id,
+                    inventory_item_id=inv_item_id,
+                    warehouse_id=default_wh.id,
+                    event_type="reverse",
+                    order_item_qty=reverse_order_qty,
+                    quantity_base=restore_base,
+                    notes=f"reverse ({trigger_event}): {prod_name}"[:250],
+                )
+            )
+
+    return all_transactions
 
 
 def deduct_inventory_for_order(
@@ -337,52 +685,15 @@ def deduct_inventory_for_order(
     created_by_id: int | None = None,
 ) -> list[InventoryTransaction]:
     """
-    Deduct inventory for all items in an order based on their recipes.
-    Uses FIFO method. Allows negative stock with warning logging.
-    Called within order creation transaction.
+    Backward-compatible entrypoint for order inventory synchronization.
     """
-    all_transactions = []
-    
-    for order_item in order.items:
-        # Get recipe for this product
-        recipe_items = get_recipe_for_product(
-            session, order_item.product_id, tenant.id
-        )
-        
-        for ingredient in recipe_items:
-            # Load the inventory item
-            inv_item = session.get(InventoryItem, ingredient.inventory_item_id)
-            if not inv_item or inv_item.is_deleted:
-                continue
-            
-            # Calculate quantity needed (with waste factor)
-            quantity_per_product = ingredient.quantity_required
-            waste_multiplier = 1 + (ingredient.waste_percentage / 100)
-            quantity_needed = quantity_per_product * order_item.quantity * waste_multiplier
-            
-            # Convert to item's base unit if needed
-            quantity_in_base = convert_to_base_unit(
-                quantity_needed, ingredient.unit, inv_item
-            )
-            
-            # Check for low stock (warning, not blocking)
-            if inv_item.current_quantity < quantity_in_base:
-                # Log warning but continue
-                pass  # Could add logging here
-            
-            # Deduct using FIFO
-            transactions = deduct_from_batches_fifo(
-                session=session,
-                inventory_item=inv_item,
-                quantity_in_base_unit=quantity_in_base,
-                transaction_type=TransactionType.sale,
-                order_id=order.id,
-                notes=f"Order #{order.id} - {order_item.product_name}",
-                created_by_id=created_by_id,
-            )
-            all_transactions.extend(transactions)
-    
-    return all_transactions
+    return sync_inventory_for_order(
+        session=session,
+        order=order,
+        tenant=tenant,
+        created_by_id=created_by_id,
+        trigger_event="order",
+    )
 
 
 def receive_goods(
@@ -519,8 +830,17 @@ def adjust_stock(
     """
     Manual stock adjustment (add, subtract, or record waste).
     Attributed to warehouse_id (or the tenant default).
-    Blocks warehouse qty below zero unless tenant.inventory_allow_negative_stock.
+    Row-locks InventoryItem and WarehouseStock; blocks warehouse qty below zero unless allowed.
     """
+    locked_item = session.exec(
+        select(InventoryItem)
+        .where(InventoryItem.id == inventory_item.id)
+        .where(InventoryItem.tenant_id == inventory_item.tenant_id)
+        .with_for_update()
+    ).first()
+    if locked_item:
+        inventory_item = locked_item
+
     warehouse = resolve_warehouse(session, inventory_item.tenant_id, warehouse_id)
 
     # Convert to base unit

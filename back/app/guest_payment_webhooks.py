@@ -389,6 +389,14 @@ def apply_completed_revolut_order(
         payment_method="revolut",
         paid_by_user_id=None,
     )
+    try:
+        tenant_row = session.get(models.Tenant, order.tenant_id)
+        if tenant_row and getattr(tenant_row, "inventory_tracking_enabled", False):
+            from app.inventory_service import sync_inventory_for_order
+
+            sync_inventory_for_order(session, order, tenant_row, trigger_event="paid_revolut")
+    except Exception:
+        logger.exception("inventory sync failed after revolut finalize order_id=%s", order.id)
     session.commit()
 
     try:
