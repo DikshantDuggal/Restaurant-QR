@@ -24,6 +24,8 @@ import { TranslatePipe, TranslateDirective, TranslateService } from '@ngx-transl
 import { getSubcategoryLabel as resolveSubcategoryLabel } from '../shared/product-subcategory-label.util';
 import { productStockLeft } from '../shared/product-stock.util';
 import {
+  PUBLIC_ON_LIGHT_INK,
+  normalizeHex6,
   pickContrastingForeground,
   pickContrastingMutedForeground,
   resolvePublicPrimaryColor,
@@ -79,13 +81,15 @@ interface PlacedOrder {
 })
 export class MenuComponent implements OnInit, OnDestroy {
   readonly resolvePublicPrimaryColor = resolvePublicPrimaryColor;
-  /** Ink for text sitting on the tenant page wash (not inside surface cards). */
-  readonly pageOnBgColor = computed(() =>
-    pickContrastingForeground(this.tenantPublicBackgroundColor()),
-  );
-  readonly pageOnBgMutedColor = computed(() =>
-    pickContrastingMutedForeground(this.tenantPublicBackgroundColor()),
-  );
+  /** Ink for text sitting on the tenant page wash (defaults to dark ink on standard light page background). */
+  readonly pageOnBgColor = computed(() => {
+    const bgHex = normalizeHex6(this.tenantPublicBackgroundColor());
+    return bgHex ? pickContrastingForeground(bgHex) : PUBLIC_ON_LIGHT_INK;
+  });
+  readonly pageOnBgMutedColor = computed(() => {
+    const bgHex = normalizeHex6(this.tenantPublicBackgroundColor());
+    return bgHex ? pickContrastingMutedForeground(bgHex) : 'rgba(28, 25, 23, 0.72)';
+  });
   /** Ink on solid primary fills (active chips / CTAs). */
   readonly onPrimaryColor = computed(() =>
     pickContrastingForeground(resolvePublicPrimaryColor(this.tenantPublicPrimaryColor())),

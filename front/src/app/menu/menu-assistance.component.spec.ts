@@ -246,4 +246,14 @@ describe('MenuComponent (search, filters & Call Waiter assistance)', () => {
     expect(deepLink).toBeTruthy();
     expect(deepLink?.getAttribute('href')).toContain('upi://pay?pa=spice@okicici');
   });
+
+  it('uses accessible dark ink on default light page background when no custom background hex is set', () => {
+    component.tenantPublicBackgroundColor.set(null);
+    expect(component.pageOnBgColor()).toBe('#1C1917');
+    expect(component.pageOnBgMutedColor()).toContain('28, 25, 23');
+
+    component.tenantPublicBackgroundColor.set('#0B1F4D');
+    expect(component.pageOnBgColor()).toBe('#ffffff');
+    expect(component.pageOnBgMutedColor()).toContain('255, 255, 255');
+  });
 });
