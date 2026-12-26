@@ -5,8 +5,10 @@ shared active order (docs/0009). Take-away tables stay local-only.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -15,6 +17,45 @@ logger = logging.getLogger(__name__)
 
 CART_TTL_SECONDS = 12 * 3600  # 12 hours
 CART_KEY_PREFIX = "table_cart:"
+
+_LOCAL_LOCKS_GUARD = threading.Lock()
+_LOCAL_LOCKS: dict[int, threading.Lock] = {}
+
+
+@contextmanager
+def _table_cart_lock(redis_conn, table_id: int):
+    """Serialize per-table Redis cart read-modify-write cycles locally and across workers."""
+    with _LOCAL_LOCKS_GUARD:
+        lock_obj = _LOCAL_LOCKS.get(table_id)
+        if lock_obj is None:
+            if len(_LOCAL_LOCKS) > 4096:
+                stale_keys = [k for k, lk in _LOCAL_LOCKS.items() if not lk.locked()]
+                for k in stale_keys[:2048]:
+                    _LOCAL_LOCKS.pop(k, None)
+            lock_obj = threading.Lock()
+            _LOCAL_LOCKS[table_id] = lock_obj
+
+    dist_lock = None
+    lock_fn = getattr(redis_conn, "lock", None) if redis_conn is not None else None
+    with lock_obj:
+        if callable(lock_fn):
+            try:
+                dist_lock = lock_fn(
+                    f"{CART_KEY_PREFIX}lock:{table_id}",
+                    timeout=3.0,
+                    blocking_timeout=2.0,
+                )
+                dist_lock.acquire()
+            except Exception:
+                dist_lock = None
+        try:
+            yield
+        finally:
+            if dist_lock is not None:
+                try:
+                    dist_lock.release()
+                except Exception:
+                    pass
 
 
 def cart_redis_key(table_id: int) -> str:
@@ -86,44 +127,45 @@ def add_item(
     customization_answers: dict | None,
 ) -> dict[str, Any]:
     """Add or merge a line for this session. Returns updated cart."""
-    cart = load_cart(redis_conn, table_id)
-    items: list[dict] = list(cart.get("items") or [])
-    qty = max(1, int(quantity or 1))
-    note = (notes or "").strip()
-    answers = customization_answers or {}
+    with _table_cart_lock(redis_conn, table_id):
+        cart = load_cart(redis_conn, table_id)
+        items: list[dict] = list(cart.get("items") or [])
+        qty = max(1, int(quantity or 1))
+        note = (notes or "").strip()
+        answers = customization_answers or {}
 
-    def _same_line(it: dict) -> bool:
-        return (
-            it.get("session_id") == session_id
-            and it.get("product_id") == product_id
-            and (it.get("source") or None) == (source or None)
-            and (it.get("notes") or "").strip() == note
-            and (it.get("customization_answers") or {}) == answers
-        )
+        def _same_line(it: dict) -> bool:
+            return (
+                it.get("session_id") == session_id
+                and it.get("product_id") == product_id
+                and (it.get("source") or None) == (source or None)
+                and (it.get("notes") or "").strip() == note
+                and (it.get("customization_answers") or {}) == answers
+            )
 
-    for it in items:
-        if _same_line(it):
-            it["quantity"] = int(it.get("quantity") or 0) + qty
-            if customer_name:
-                it["customer_name"] = customer_name
-            cart["items"] = items
-            return save_cart(redis_conn, table_id, cart)
+        for it in items:
+            if _same_line(it):
+                it["quantity"] = int(it.get("quantity") or 0) + qty
+                if customer_name:
+                    it["customer_name"] = customer_name
+                cart["items"] = items
+                return save_cart(redis_conn, table_id, cart)
 
-    line = {
-        "line_id": str(uuid.uuid4()),
-        "session_id": session_id,
-        "customer_name": customer_name or None,
-        "product_id": product_id,
-        "product_name": product_name,
-        "price_cents": int(price_cents),
-        "quantity": qty,
-        "notes": note or None,
-        "source": source or None,
-        "customization_answers": answers if answers else None,
-    }
-    items.append(line)
-    cart["items"] = items
-    return save_cart(redis_conn, table_id, cart)
+        line = {
+            "line_id": str(uuid.uuid4()),
+            "session_id": session_id,
+            "customer_name": customer_name or None,
+            "product_id": product_id,
+            "product_name": product_name,
+            "price_cents": int(price_cents),
+            "quantity": qty,
+            "notes": note or None,
+            "source": source or None,
+            "customization_answers": answers if answers else None,
+        }
+        items.append(line)
+        cart["items"] = items
+        return save_cart(redis_conn, table_id, cart)
 
 
 def update_item(
@@ -136,28 +178,29 @@ def update_item(
     notes: str | None = None,
 ) -> dict[str, Any] | None:
     """Update own line. Returns cart, or None if line missing / not owned."""
-    cart = load_cart(redis_conn, table_id)
-    items: list[dict] = list(cart.get("items") or [])
-    found = None
-    for it in items:
-        if it.get("line_id") == line_id:
-            found = it
-            break
-    if not found:
-        return None
-    if found.get("session_id") != session_id:
-        return None
+    with _table_cart_lock(redis_conn, table_id):
+        cart = load_cart(redis_conn, table_id)
+        items: list[dict] = list(cart.get("items") or [])
+        found = None
+        for it in items:
+            if it.get("line_id") == line_id:
+                found = it
+                break
+        if not found:
+            return None
+        if found.get("session_id") != session_id:
+            return None
 
-    if quantity is not None:
-        if quantity <= 0:
-            items = [i for i in items if i.get("line_id") != line_id]
-        else:
-            found["quantity"] = int(quantity)
-    if notes is not None:
-        found["notes"] = notes.strip() or None
+        if quantity is not None:
+            if quantity <= 0:
+                items = [i for i in items if i.get("line_id") != line_id]
+            else:
+                found["quantity"] = int(quantity)
+        if notes is not None:
+            found["notes"] = notes.strip() or None
 
-    cart["items"] = items
-    return save_cart(redis_conn, table_id, cart)
+        cart["items"] = items
+        return save_cart(redis_conn, table_id, cart)
 
 
 def remove_item(
@@ -167,19 +210,21 @@ def remove_item(
     *,
     session_id: str,
 ) -> dict[str, Any] | None:
-    cart = load_cart(redis_conn, table_id)
-    items: list[dict] = list(cart.get("items") or [])
-    target = next((i for i in items if i.get("line_id") == line_id), None)
-    if not target:
-        return None
-    if target.get("session_id") != session_id:
-        return None
-    cart["items"] = [i for i in items if i.get("line_id") != line_id]
-    return save_cart(redis_conn, table_id, cart)
+    with _table_cart_lock(redis_conn, table_id):
+        cart = load_cart(redis_conn, table_id)
+        items: list[dict] = list(cart.get("items") or [])
+        target = next((i for i in items if i.get("line_id") == line_id), None)
+        if not target:
+            return None
+        if target.get("session_id") != session_id:
+            return None
+        cart["items"] = [i for i in items if i.get("line_id") != line_id]
+        return save_cart(redis_conn, table_id, cart)
 
 
 def remove_session_items(redis_conn, table_id: int, session_id: str) -> dict[str, Any]:
-    cart = load_cart(redis_conn, table_id)
-    items = [i for i in (cart.get("items") or []) if i.get("session_id") != session_id]
-    cart["items"] = items
-    return save_cart(redis_conn, table_id, cart)
+    with _table_cart_lock(redis_conn, table_id):
+        cart = load_cart(redis_conn, table_id)
+        items = [i for i in (cart.get("items") or []) if i.get("session_id") != session_id]
+        cart["items"] = items
+        return save_cart(redis_conn, table_id, cart)

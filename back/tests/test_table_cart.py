@@ -111,6 +111,39 @@ class TestTableCart(unittest.TestCase):
         cart = tc.load_cart(self.r, self.table_id)
         self.assertEqual(cart["items"], [])
 
+    def test_concurrent_add_items_preserves_all_lines(self):
+        import concurrent.futures
+        import time
+
+        class YieldingRedis(FakeRedis):
+            def get(self, key):
+                val = super().get(key)
+                time.sleep(0.01)
+                return val
+
+        yr = YieldingRedis()
+
+        def _worker(idx: int):
+            return tc.add_item(
+                yr,
+                self.table_id + 100,
+                session_id=f"sess-{idx}",
+                customer_name=f"Guest {idx}",
+                product_id=100 + idx,
+                product_name=f"Dish {idx}",
+                price_cents=500,
+                quantity=1,
+                notes=None,
+                source="product",
+                customization_answers=None,
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(_worker, range(8)))
+
+        final_cart = tc.load_cart(yr, self.table_id + 100)
+        self.assertEqual(len(final_cart["items"]), 8)
+
 
 if __name__ == "__main__":
     unittest.main()
