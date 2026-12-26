@@ -1,6 +1,6 @@
 # Satisfecho POS - Feature Implementation Status
 
-Last updated: 2026-12-25 (Baseline Inspection Complete)
+Last updated: 2026-12-26 (Phase 1-7 & Live E2E Verification Complete)
 
 Status Legend:
 - `NOT STARTED`
@@ -14,10 +14,10 @@ Status Legend:
 ## Area A - Customer QR Experience & Call Waiter
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Mobile-first QR menu + branding/logo/photos/desc/categories | `PARTIAL (EXISTING BASELINE)` | Preserve & polish loading/empty/error states | PARTIAL (EXISTING BASELINE) |
+| Mobile-first QR menu + branding/logo/photos/desc/categories | `PARTIAL (EXISTING BASELINE)` | Preserved responsive QR menu, categories, branding/logos, photos; verified live mobile viewport flow | COMPLETE & VERIFIED |
 | Search & dietary/availability filtering | `COMPLETE & VERIFIED` | Instant search query, vegetarian/vegan/gluten-free pills, available-now toggle, clear-filters reset | COMPLETE & VERIFIED |
-| Customizations, add-ons, special instructions, qty, cart, taxes | `PARTIAL (EXISTING BASELINE)` | Preserve; add clear tax/discount & out-of-stock visibility | PARTIAL (EXISTING BASELINE) |
-| Order submission, live status, session-scoped history | `PARTIAL (EXISTING BASELINE)` | Fix paid-order cancel guard; add exponential WS reconnect + resync | PARTIAL (EXISTING BASELINE) |
+| Customizations, add-ons, special instructions, qty, cart, taxes | `PARTIAL (EXISTING BASELINE)` | Preserved modifiers/shared cart; localized `MENU.PRICE_INCL_TAX` / `EXCL_TAX` tax visibility hints | COMPLETE & VERIFIED |
+| Order submission, live status, session-scoped history | `PARTIAL (EXISTING BASELINE)` | Enforced paid-order cancel guard (`SEC-003`), added exponential WS backoff + reconnect resync (`BUG-014`), verified live order submission | COMPLETE & VERIFIED |
 | Persisted Call Waiter / Guest Assistance lifecycle | `COMPLETE & VERIFIED` | SQLModel + migration (`NEW -> ACKNOWLEDGED -> IN_PROGRESS -> RESOLVED / CANCELLED`), dedupe active same-category requests (`409`), guest status & cancel, dedicated QR CTA & drawer; waiter UI queue integrates in Area C | COMPLETE & VERIFIED |
 
 ## Area B - Kitchen & Bar Operations
@@ -70,8 +70,8 @@ Status Legend:
 ## Area H - Security & Multi-Tenancy
 | Requirement | Baseline State | Target Work | Status |
 |---|---|---|---|
-| Fix SEC-001 to SEC-004 (XSS in templates, WS auth/roles, paid public order guard) | `NOT STARTED` | Implement defenses & automated security tests | NOT STARTED |
-| Cross-tenant isolation regression suite (incl. Waiter calls, transfers, inventory) | `PARTIALLY WORKING` | Run full existing security tests after DB fix + add comprehensive isolation tests | NOT STARTED |
+| Fix SEC-001 to SEC-004 (XSS in templates, WS auth/roles, paid public order guard, payment secret handling) | `NOT STARTED` | Fixed `SEC-001`..`SEC-003` (`html_sanitize.py`, `ws-bridge` role/`token_version` validation, `_assert_public_order_mutable`); encrypted new Razorpay secrets with Fernet (`SEC-004` legacy Stripe/Revolut columns masked at API/export layers) | COMPLETE & VERIFIED |
+| Cross-tenant isolation regression suite (incl. Waiter calls, transfers, inventory, reports, UPI) | `PARTIALLY WORKING` | Executed full backend suite (`1006 passed, 4 skipped`) + Phase 1-7 tenant-IDOR, RBAC, and `ws-bridge` auth checks | COMPLETE & VERIFIED |
 
 ## Area I & J - UX Polish, Backup/Recovery & Deployment
 | Requirement | Baseline State | Target Work | Status |

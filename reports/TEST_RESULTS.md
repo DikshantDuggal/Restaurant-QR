@@ -75,3 +75,26 @@
 | Phase 6 Reports, India UPI & Payment Security (`test_reports_phase6.py`, `test_india_payments_phase6.py`, `test_payment_security.py`) | `docker exec pos-back python3 -m pytest /app/tests/test_reports_phase6.py /app/tests/test_india_payments_phase6.py /app/tests/test_payment_security.py -v` | Live Docker (`pos-back` + PG 18) | **PASS** | `23 passed, 244 warnings in 12.09s` |
 | Phase 6 Frontend Karma Unit Suite (`ReportsComponent`, `MenuComponent` UPI QR + existing) | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159.0.0.0`) | **PASS** | `TOTAL: 59 SUCCESS` (all 59 specs passed) |
 | Phase 6 Frontend Development Build | `npx ng build --configuration development-no-ssr` | Host Windows (`dist/front`) | **PASS** | Exit code `0` (application bundle generated) |
+
+---
+
+## Phase 7 Verification Run (2026-12-26 - Localization & Verified DB Backups)
+
+| Check / Suite | Command | Environment | Outcome | Observed Result |
+|---|---|---|---|---|
+| Locale Leaf Parity (`11` Non-English Locales incl. `pa.json` & `hi.json`) | `python scripts/check-i18n-locale-parity.py --sample 40` | Host Windows | **PASS** | `PASS: all locales have every en.json leaf key` (`en.json`: `4,486` leaves; `0` missing keys across `ar`, `bg`, `ca`, `de`, `es`, `fr`, `hi`, `ja`, `pa`, `ur`, `zh-CN`) |
+| Backend i18n, Password Reset & Signup Congratulation Suites | `docker exec pos-back python3 -m pytest /app/tests/test_i18n_phase7.py /app/tests/test_password_reset.py /app/tests/test_signup_congrats.py -v` | `pos-back` + PostgreSQL 18 | **PASS** | `22 passed` (`3` in `test_i18n_phase7.py`, `19` in password/signup suites; Punjabi + Hindi parity verified) |
+| Non-Destructive Backup & Restore Verification | `"C:\Program Files\Git\bin\bash.exe" scripts/verify-backup.sh` | Live `pos-postgres` (PG 18) | **PASS** | `BACKUP_VERIFY_OK migrations=184 tenants=22 users=33 products=8 tables=32 orders=18 assistance=4 ledger=0` |
+
+---
+
+## Final Step 8 Full-Stack Release Audit (2026-12-26, Code Commit `f19cc49b7`)
+
+| Check / Suite | Command | Environment | Outcome | Observed Result |
+|---|---|---|---|---|
+| Full Backend Pytest Suite (`pytest /app/tests`) | `docker exec pos-back python3 -m pytest /app/tests -v --tb=short` | Live `pos-back` + PG 18 (`184` migrations) + Redis 7 | **PASS (4 env skips)** | `1006 passed, 4 skipped, 253 warnings in 367.05s (0:06:07)`. Skipped (unchanged from baseline): `test_print_agent_escpos.py::test_title_gets_center_and_size_commands` & `test_uses_crlf_not_bare_lf` and `test_print_jobs.py::test_print_agent_version_constant_matches_script` (host `scripts/print-agent` not mounted in `pos-back`), `test_sms_win_back.py::test_upsert_and_unsubscribe` (Twilio SMS credentials unset) |
+| WebSocket Bridge Auth & Secret Suite | `docker exec pos-ws-bridge python -m unittest test_secret_key.py test_ws_auth.py -v` | Live `pos-ws-bridge` container | **PASS** | `Ran 6 tests in 0.032s - OK` |
+| Full Angular Karma Spec Suite | `npx ng test --watch=false --browsers=ChromeHeadless` | Host Windows (`Edge 159`, `4GB` heap) | **PASS** | `TOTAL: 61 SUCCESS` |
+| Angular Development Bundle Build | `npx ng build --configuration development-no-ssr` | Host Windows (`dist/front`) | **PASS** | Exit `0` |
+| Docker Compose Config Validation (Dev & Prod) | `docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet` & `...prod.yml config --quiet` | Host Windows | **PASS** | Both exit `0`; `git check-ignore -v config.env .secrets` matched `.gitignore` |
+| Live Browser E2E Suite (Edge via Puppeteer against `http://127.0.0.1:4202`) | `node e2e_live_verification.mjs` | Live 6-container stack (`pos-front`, `pos-back`, `pos-ws-bridge`, `pos-haproxy`, `pos-postgres`, `pos-redis`) | **PASS** | Verified staff cookie login, live Punjabi (`pa`) & Hindi (`hi`) menu switching, search filter, table PIN order submission, Call Waiter water request lifecycle (`NEW -> ACKNOWLEDGED -> RESOLVED`), Manual UPI QR pending confirmation (`upi://pay?pa=spicee2e@okicici`), Kitchen food-only & Bar beverage-only routing, atomic table transfer, single `0.25 kg` recipe inventory deduction (`5.00 -> 4.75`), `Asia/Kolkata` Reports UI, and clean tenant cascade cleanup (`ALL_LIVE_E2E_CHECKS_PASSED`, `CLEANUP_OK`, `LEFTOVER_E2E_TENANTS: 0`) |

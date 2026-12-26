@@ -10,7 +10,7 @@
 
 ## Security & Secret Hygiene Checks
 - `config.env` and `.secrets` are excluded by `.gitignore` (`git check-ignore -v config.env .secrets`).
-- Tenant-level Stripe, Revolut, and Razorpay secrets are stored encrypted with tenant-derived Fernet keys (`:payment_creds_fernet_v1`) and returned masked (`*_set` booleans) on settings endpoints.
+- Tenant-level India Razorpay secrets (`razorpay_key_secret_encrypted`, `razorpay_webhook_secret_encrypted`) are stored encrypted with tenant-derived Fernet keys (`:payment_creds_fernet_v1`); legacy Stripe/Revolut/fiscal columns remain plaintext in DB for backward compatibility and are returned masked (`*_set` booleans) on settings endpoints and redacted in GDPR exports (operators should encrypt host volumes and off-site DB backups).
 - Self-hosted core operates with zero paid third-party subscriptions (Angular, FastAPI, PostgreSQL, Redis, HAProxy, open-source Python/npm libraries). Optional payment gateways (Stripe, Revolut, Razorpay) or SMS/WhatsApp providers charge merchant transaction fees only if an operator chooses to configure them. Manual UPI QR (`upi://pay`) works at zero cost and strictly marks transactions pending until verified by staff in the POS.
 
 ## Compose, Migration & Health Verification
