@@ -95,6 +95,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
           req.url.includes('/logout');
 
         if (isAuthEndpoint) {
+          // If `/refresh` failed while `isRefreshing` is active, let the refresh catchError
+          // perform the single logout & redirect instead of firing a duplicate logout request.
+          if (req.url.includes('/refresh') && isRefreshing) {
+            return throwError(() => error);
+          }
           // Auth endpoint itself failed - logout
           const loginPath = loginPathForCurrentRoute(router.url);
           apiService.logout().subscribe(() => {

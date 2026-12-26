@@ -16,9 +16,10 @@ import hmac
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
-from typing import Optional
-from urllib.parse import unquote
+from typing import Mapping, Optional
+from urllib.parse import parse_qsl, unquote, urlencode
 
 import httpx
 import redis.asyncio as redis
@@ -41,6 +42,69 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+_SENSITIVE_QUERY_KEYS = frozenset({"token", "access_token", "refresh_token", "auth", "secret", "api_key", "password"})
+_SENSITIVE_HEADER_KEYS = frozenset({"authorization", "cookie", "set-cookie", "x-api-key", "x-ws-bridge-auth"})
+_ACCESS_LOG_TOKEN_RE = re.compile(r"([?&](?:token|access_token|refresh_token|auth|secret|api_key|password)=)[^\s&#\"']+", re.IGNORECASE)
+
+
+def redact_query_string(query_string: str) -> str:
+    """Mask sensitive query parameters (such as JWT ?token=...) before logging."""
+    if not query_string:
+        return ""
+    pairs = parse_qsl(query_string, keep_blank_values=True)
+    if not pairs:
+        return _ACCESS_LOG_TOKEN_RE.sub(r"\1[REDACTED]", query_string)
+    redacted = [
+        (k, "[REDACTED]" if k.strip().lower() in _SENSITIVE_QUERY_KEYS else v)
+        for k, v in pairs
+    ]
+    return urlencode(redacted)
+
+
+def redact_mapping(mapping: Mapping[str, str], sensitive_keys: frozenset[str]) -> dict[str, str]:
+    """Return a copy of mapping with sensitive values masked."""
+    return {
+        k: ("[REDACTED]" if str(k).strip().lower() in sensitive_keys else v)
+        for k, v in mapping.items()
+    }
+
+
+class _RedactAccessLogFilter(logging.Filter):
+    """Strip sensitive query params from uvicorn access & websocket log lines."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str) and "?" in record.msg:
+            record.msg = _ACCESS_LOG_TOKEN_RE.sub(r"\1[REDACTED]", record.msg)
+        if record.args:
+            if isinstance(record.args, tuple):
+                record.args = tuple(
+                    _ACCESS_LOG_TOKEN_RE.sub(r"\1[REDACTED]", a) if isinstance(a, str) else a
+                    for a in record.args
+                )
+            elif isinstance(record.args, dict):
+                record.args = {
+                    k: (_ACCESS_LOG_TOKEN_RE.sub(r"\1[REDACTED]", v) if isinstance(v, str) else v)
+                    for k, v in record.args.items()
+                }
+        return True
+
+
+_REDACT_LOG_FILTER = _RedactAccessLogFilter()
+
+
+def _install_log_redaction_filters() -> None:
+    """Attach token-redaction filter to uvicorn/root loggers and their handlers."""
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", ""):
+        target_logger = logging.getLogger(name)
+        if _REDACT_LOG_FILTER not in target_logger.filters:
+            target_logger.addFilter(_REDACT_LOG_FILTER)
+        for handler in target_logger.handlers:
+            if _REDACT_LOG_FILTER not in handler.filters:
+                handler.addFilter(_REDACT_LOG_FILTER)
+
+
+_install_log_redaction_filters()
 
 
 # Store connected clients
@@ -202,6 +266,8 @@ async def redis_listener():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Ensure uvicorn loggers configured prior to/during Server startup redact query tokens.
+    _install_log_redaction_filters()
     # Start Redis listener on startup
     task = asyncio.create_task(redis_listener())
     yield
@@ -233,27 +299,28 @@ class ASGIRequestLoggingMiddleware:
                 headers = {k.decode("utf-8", errors="replace"): v.decode("utf-8", errors="replace") 
                           for k, v in scope.get("headers", [])}
                 
+                safe_query = redact_query_string(query_string)
                 # Filter sensitive headers
-                safe_headers = {k: v for k, v in headers.items() 
-                              if k.lower() not in ['authorization', 'cookie', 'x-api-key']}
-                
+                safe_headers = redact_mapping(headers, _SENSITIVE_HEADER_KEYS)
+
                 logger.info(
                     f"HTTP Request: {method} {path} "
                     f"from {client_host} "
-                    f"(query: {query_string or 'none'}, "
+                    f"(query: {safe_query or 'none'}, "
                     f"headers: {json.dumps(safe_headers, indent=2)})"
                 )
             elif scope["type"] == "websocket":
                 client_host = scope.get("client", ("unknown", 0))[0] if scope.get("client") else "unknown"
                 path = scope.get("path", "UNKNOWN")
                 query_string = scope.get("query_string", b"").decode("utf-8", errors="replace")
-                headers = {k.decode("utf-8", errors="replace"): v.decode("utf-8", errors="replace") 
+                safe_query = redact_query_string(query_string)
+                headers = {k.decode("utf-8", errors="replace"): v.decode("utf-8", errors="replace")
                           for k, v in scope.get("headers", [])}
-                
+
                 logger.info(
                     f"WebSocket Request: {path} "
                     f"from {client_host} "
-                    f"(query: {query_string or 'none'}, "
+                    f"(query: {safe_query or 'none'}, "
                     f"Upgrade: {headers.get('upgrade', 'N/A')}, "
                     f"Connection: {headers.get('connection', 'N/A')}, "
                     f"Sec-WebSocket-Key: {headers.get('sec-websocket-key', 'N/A')[:20] if headers.get('sec-websocket-key') else 'N/A'}..., "
@@ -283,11 +350,13 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         # Log request details
         client_host = request.client.host if request.client else "unknown"
+        safe_query = redact_mapping(dict(request.query_params), _SENSITIVE_QUERY_KEYS)
+        safe_headers = redact_mapping(dict(request.headers), _SENSITIVE_HEADER_KEYS)
         logger.debug(
             f"Request: {request.method} {request.url.path} "
             f"from {client_host} "
-            f"(query: {dict(request.query_params)}, "
-            f"headers: {dict(request.headers)})"
+            f"(query: {safe_query}, "
+            f"headers: {safe_headers})"
         )
         
         try:
@@ -319,12 +388,13 @@ app = ASGIRequestLoggingMiddleware(app_base)
 
 @app_base.exception_handler(404)
 async def not_found_handler(request: Request, exc):
-    """Log 404 errors with full request details."""
+    """Log 404 errors with full request details (sensitive query params redacted)."""
     client_host = request.client.host if request.client else "unknown"
+    safe_query = redact_mapping(dict(request.query_params), _SENSITIVE_QUERY_KEYS)
     logger.warning(
         f"404 Not Found: {request.method} {request.url.path} "
         f"from {client_host} "
-        f"(query: {dict(request.query_params)}, "
+        f"(query: {safe_query}, "
         f"headers: Upgrade={request.headers.get('upgrade', 'N/A')}, "
         f"Connection={request.headers.get('connection', 'N/A')}, "
         f"Sec-WebSocket-Key={request.headers.get('sec-websocket-key', 'N/A')})"
@@ -337,13 +407,15 @@ async def not_found_handler(request: Request, exc):
 
 @app_base.exception_handler(405)
 async def method_not_allowed_handler(request: Request, exc):
-    """Log 405 errors with full request details."""
+    """Log 405 errors with full request details (sensitive headers/query redacted)."""
     client_host = request.client.host if request.client else "unknown"
+    safe_query = redact_mapping(dict(request.query_params), _SENSITIVE_QUERY_KEYS)
+    safe_headers = redact_mapping(dict(request.headers), _SENSITIVE_HEADER_KEYS)
     logger.warning(
         f"405 Method Not Allowed: {request.method} {request.url.path} "
         f"from {client_host} "
-        f"(query: {dict(request.query_params)}, "
-        f"headers: {dict(request.headers)})"
+        f"(query: {safe_query}, "
+        f"headers: {safe_headers})"
     )
     return JSONResponse(
         status_code=405,
@@ -383,11 +455,13 @@ async def catch_all(request: Request, path: str):
     client_host = request.client.host if request.client else "unknown"
     headers_dict = dict(request.headers)
     
+    safe_query = redact_mapping(dict(request.query_params), _SENSITIVE_QUERY_KEYS)
+    safe_headers = redact_mapping(dict(request.headers), _SENSITIVE_HEADER_KEYS)
     logger.warning(
         f"Unmatched request: {request.method} /{path} "
         f"from {client_host} "
-        f"(query: {dict(request.query_params)}, "
-        f"headers: {json.dumps({k: v for k, v in headers_dict.items() if k.lower() not in ['authorization', 'cookie']}, indent=2)})"
+        f"(query: {safe_query}, "
+        f"headers: {json.dumps(safe_headers, indent=2)})"
     )
     
     return JSONResponse(

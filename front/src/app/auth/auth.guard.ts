@@ -49,20 +49,33 @@ export const authGuard: CanActivateFn = (route, state) => {
             }
             return router.createUrlTree(['/paywall']);
           }),
-          catchError(() => of(true)),
+          catchError((err: { status?: number }) => {
+            if (err?.status === 401 || !apiService.getCurrentUser()) {
+              return of(router.createUrlTree(['/login']));
+            }
+            return of(true);
+          }),
         );
       }),
-      catchError(() =>
-        apiService.getSaasSubscription().pipe(
+      catchError((err: { status?: number }) => {
+        if (err?.status === 401 || !apiService.getCurrentUser()) {
+          return of(router.createUrlTree(['/login']));
+        }
+        return apiService.getSaasSubscription().pipe(
           map((sub: SaasSubscription) => {
             if (!sub.enabled || sub.has_access) {
               return true;
             }
             return router.createUrlTree(['/paywall']);
           }),
-          catchError(() => of(true)),
-        ),
-      ),
+          catchError((subErr: { status?: number }) => {
+            if (subErr?.status === 401 || !apiService.getCurrentUser()) {
+              return of(router.createUrlTree(['/login']));
+            }
+            return of(true);
+          }),
+        );
+      }),
     );
   };
 

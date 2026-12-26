@@ -1,4 +1,5 @@
-import { Component, inject, signal, computed, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, NgZone, inject, signal, computed, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import {
@@ -36,13 +37,19 @@ import { intlLocaleFromTranslate } from '../shared/intl-locale';
 import { currencySymbolFromIsoCode } from '../shared/currency-symbol';
 import {
   ColDef,
+  GetRowIdFunc,
+  GetRowIdParams,
+  GridApi,
+  GridReadyEvent,
+  ICellRendererComp,
+  ICellRendererParams,
   ModuleRegistry,
   ClientSideRowModelModule,
+  SuppressKeyboardEventParams,
   TextFilterModule,
   NumberFilterModule,
   DateFilterModule,
   themeQuartz,
-  ICellRendererParams,
 } from 'ag-grid-community';
 
 ModuleRegistry.registerModules([
@@ -51,6 +58,85 @@ ModuleRegistry.registerModules([
   NumberFilterModule,
   DateFilterModule,
 ]);
+
+interface OrderGridActionCellParams extends ICellRendererParams<Order> {
+  buttonClass: string;
+  iconHtml: string;
+  buttonStyle: string;
+  getTitle: () => string;
+  isVisible?: (order: Order) => boolean;
+  onAction: (order: Order) => void;
+  ngZone: NgZone;
+}
+
+class OrderGridActionCellRenderer implements ICellRendererComp<Order> {
+  private eGui!: HTMLSpanElement;
+  private eButton!: HTMLButtonElement;
+  private currentParams!: OrderGridActionCellParams;
+  private currentOrder: Order | null = null;
+  private onButtonClick = (event: MouseEvent): void => {
+    event.stopPropagation();
+    const order = this.currentOrder;
+    if (!order || !this.isActionVisible(order)) return;
+    this.currentParams.ngZone.run(() => {
+      this.currentParams.onAction(order);
+    });
+  };
+
+  init(params: OrderGridActionCellParams): void {
+    this.currentParams = params;
+    this.eGui = document.createElement('span');
+    this.eGui.style.display = 'inline-flex';
+    this.eGui.style.alignItems = 'center';
+    this.eGui.style.justifyContent = 'center';
+
+    this.eButton = document.createElement('button');
+    this.eButton.type = 'button';
+    this.eButton.className = params.buttonClass;
+    this.eButton.setAttribute('style', params.buttonStyle);
+    this.eButton.innerHTML = params.iconHtml;
+    this.eButton.addEventListener('click', this.onButtonClick);
+
+    this.syncState(params);
+  }
+
+  getGui(): HTMLElement {
+    return this.eGui;
+  }
+
+  refresh(params: OrderGridActionCellParams): boolean {
+    this.currentParams = params;
+    this.syncState(params);
+    return true;
+  }
+
+  destroy(): void {
+    this.eButton?.removeEventListener('click', this.onButtonClick);
+  }
+
+  private isActionVisible(order: Order | null): boolean {
+    if (!order || order.id == null) return false;
+    return this.currentParams.isVisible ? this.currentParams.isVisible(order) : true;
+  }
+
+  private syncState(params: OrderGridActionCellParams): void {
+    const order = params.data ?? null;
+    this.currentOrder = order;
+    const visible = this.isActionVisible(order);
+
+    if (visible && order) {
+      const label = params.getTitle();
+      this.eButton.setAttribute('data-order-id', String(order.id));
+      this.eButton.title = label;
+      this.eButton.setAttribute('aria-label', label);
+      if (this.eButton.parentNode !== this.eGui) {
+        this.eGui.appendChild(this.eButton);
+      }
+    } else if (this.eButton.parentNode === this.eGui) {
+      this.eGui.removeChild(this.eButton);
+    }
+  }
+}
 
 @Component({
   selector: 'app-orders',
@@ -985,13 +1071,16 @@ ModuleRegistry.registerModules([
                   <h2>{{ 'ORDERS.ORDER_HISTORY' | translate }}</h2>
                   <span class="badge secondary">{{ completedOrders().length }}</span>
                 </div>
-                <div class="grid-container" (click)="onGridClick($event)">
+                <div class="grid-container">
                   <ag-grid-angular
                     style="width: 100%; height: 400px;"
                     [theme]="gridTheme"
                     [rowData]="completedOrders()"
-                    [columnDefs]="columnDefs"
+                    [columnDefs]="columnDefs()"
                     [defaultColDef]="defaultColDef"
+                    [getRowId]="getRowId"
+                    [suppressColumnVirtualisation]="true"
+                    (gridReady)="onHistoryGridReady($event)"
                   />
                 </div>
               } @else {
@@ -2538,6 +2627,10 @@ export class OrdersComponent implements OnInit, OnDestroy {
   private printBridge = inject(PrintBridgeService);
   private invoicePrint = inject(OrderInvoicePrintService);
   private staffToast = inject(StaffToastService);
+  private ngZone = inject(NgZone);
+  private destroyRef = inject(DestroyRef);
+  private historyGridApi: GridApi<Order> | null = null;
+  private gridLocaleVersion = signal(0);
 
   // Permission checks for UI
   canUpdateStatus = computed(() => this.permissions.hasPermission(this.api.getCurrentUser(), 'order:update_status'));
@@ -2568,6 +2661,9 @@ export class OrdersComponent implements OnInit, OnDestroy {
   canCancelOrder = computed(() => this.permissions.hasPermission(this.api.getCurrentUser(), 'order:cancel'));
   canRemoveItem = computed(() => this.permissions.hasPermission(this.api.getCurrentUser(), 'order:remove_item'));
   canDeleteOrder = computed(() => this.permissions.hasPermission(this.api.getCurrentUser(), 'order:delete'));
+  canReadBillingCustomers = computed(() =>
+    this.permissions.hasPermission(this.api.getCurrentUser(), 'billing_customer:read'),
+  );
   csvImportOpen = signal(false);
 
   onOrdersCsvImported(): void {
@@ -2841,9 +2937,22 @@ export class OrdersComponent implements OnInit, OnDestroy {
     wrapperBorderRadius: 10,
   });
 
-  get columnDefs(): ColDef[] {
+  readonly getRowId: GetRowIdFunc<Order> = (params: GetRowIdParams<Order>) => String(params.data.id);
+
+  onHistoryGridReady(event: GridReadyEvent<Order>): void {
+    this.historyGridApi = event.api;
+  }
+
+  private suppressActionButtonKeyboardEvent(params: SuppressKeyboardEventParams<Order>): boolean {
+    const key = params.event.key;
+    return key === 'Enter' || key === ' ' || key === 'Spacebar';
+  }
+
+  readonly columnDefs = computed<ColDef<Order>[]>(() => {
+    this.gridLocaleVersion();
     const currencySymbol = this.currency();
     const currencyCode = this.currencyCode();
+    const canDelete = this.canDeleteOrder();
     const locale = intlLocaleFromTranslate(this.translate);
     const formatCurrency = (value: number) => {
       if (currencyCode) {
@@ -2855,25 +2964,32 @@ export class OrdersComponent implements OnInit, OnDestroy {
       }
       return `${currencySymbol}${(value / 100).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     };
+    const editIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
+    const printIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/></svg>';
+    const deleteIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
     return [
       {
+        colId: 'id',
         field: 'id',
         headerName: this.translate.instant('ORDERS.GRID.ORDER_NUMBER'),
         width: 100,
         valueFormatter: (params) => `#${params.value}`,
       },
       {
+        colId: 'table_name',
         field: 'table_name',
         headerName: this.translate.instant('ORDERS.GRID.TABLE'),
         width: 120,
       },
       {
+        colId: 'customer_name',
         field: 'customer_name',
         headerName: this.translate.instant('ORDERS.GRID.CUSTOMER'),
         width: 150,
         valueFormatter: (params) => params.value || '-',
       },
       {
+        colId: 'items',
         field: 'items',
         headerName: this.translate.instant('ORDERS.GRID.ITEMS'),
         flex: 1,
@@ -2883,6 +2999,7 @@ export class OrdersComponent implements OnInit, OnDestroy {
         },
       },
       {
+        colId: 'total_cents',
         field: 'total_cents',
         headerName: this.translate.instant('ORDERS.GRID.TOTAL'),
         width: 110,
@@ -2892,6 +3009,7 @@ export class OrdersComponent implements OnInit, OnDestroy {
         },
       },
       {
+        colId: 'status',
         field: 'status',
         headerName: this.translate.instant('ORDERS.GRID.STATUS'),
         width: 120,
@@ -2916,6 +3034,7 @@ export class OrdersComponent implements OnInit, OnDestroy {
         },
       },
       {
+        colId: 'created_at',
         field: 'created_at',
         headerName: this.translate.instant('ORDERS.GRID.DATE'),
         width: 220,
@@ -2942,58 +3061,93 @@ export class OrdersComponent implements OnInit, OnDestroy {
         },
       },
       {
+        colId: 'edit_order',
         headerName: '',
         width: 56,
         sortable: false,
         filter: false,
-        cellRenderer: (params: ICellRendererParams) => {
-          const id = params.data?.id;
-          if (id == null) return '';
-          const editTitle = this.translate.instant('ORDERS.EDIT_ORDER');
-          const safeEditTitle = (editTitle || 'Edit').replace(/"/g, '&quot;');
-          const editIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
-          return `<button type="button" class="btn-edit-order-row" data-order-id="${id}" title="${safeEditTitle}" style="display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;cursor:pointer;background:#fff;color:#333;border:1px solid #ddd;border-radius:8px;">${editIcon}</button>`;
+        suppressKeyboardEvent: (p) => this.suppressActionButtonKeyboardEvent(p),
+        cellRenderer: OrderGridActionCellRenderer,
+        cellRendererParams: {
+          buttonClass: 'btn-edit-order-row',
+          iconHtml: editIcon,
+          buttonStyle: 'display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;cursor:pointer;background:#fff;color:#333;border:1px solid #ddd;border-radius:8px;',
+          getTitle: () => this.translate.instant('ORDERS.EDIT_ORDER') || 'Edit',
+          ngZone: this.ngZone,
+          onAction: (order: Order) => {
+            this.statusDropdownOpen.set(null);
+            this.itemStatusDropdownOpen.set(null);
+            this.openEditOrderModal(order);
+          },
         },
       },
       {
+        colId: 'print_factura',
         headerName: '',
         width: 56,
         sortable: false,
         filter: false,
-        cellRenderer: (params: ICellRendererParams) => {
-          const id = params.data?.id;
-          if (id == null) return '';
-          const title = this.translate.instant('CUSTOMERS.PRINT_FACTURA');
-          const icon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/></svg>';
-          const safeTitle = (title || '').replace(/"/g, '&quot;');
-          return `<button type="button" class="btn-factura-row" data-order-id="${id}" title="${safeTitle}" style="display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;cursor:pointer;background:#fff;color:#333;border:1px solid #ddd;border-radius:8px;">${icon}</button>`;
+        suppressKeyboardEvent: (p) => this.suppressActionButtonKeyboardEvent(p),
+        cellRenderer: OrderGridActionCellRenderer,
+        cellRendererParams: {
+          buttonClass: 'btn-factura-row',
+          iconHtml: printIcon,
+          buttonStyle: 'display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;cursor:pointer;background:#fff;color:#333;border:1px solid #ddd;border-radius:8px;',
+          getTitle: () => this.translate.instant('CUSTOMERS.PRINT_FACTURA') || 'Print Factura',
+          ngZone: this.ngZone,
+          onAction: (order: Order) => {
+            this.statusDropdownOpen.set(null);
+            this.itemStatusDropdownOpen.set(null);
+            this.openFacturaModal(order);
+          },
         },
       },
-      ...(this.canDeleteOrder() ? [{
+      ...(canDelete ? [{
+        colId: 'delete_order',
         headerName: '',
         width: 56,
         sortable: false,
         filter: false,
-        cellRenderer: (params: ICellRendererParams) => {
-          const order = params.data as Order | undefined;
-          const id = order?.id;
-          if (id == null || !order || !this.canDeleteThisOrder(order)) return '';
-          const deleteTitle = this.translate.instant('ORDERS.DELETE_ORDER');
-          const safeDeleteTitle = (deleteTitle || 'Delete').replace(/"/g, '&quot;');
-          const deleteIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
-          return `<button type="button" class="btn-delete-order-row" data-order-id="${id}" title="${safeDeleteTitle}" style="display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;cursor:pointer;background:#fff;color:#666;border:1px solid #ddd;border-radius:8px;">${deleteIcon}</button>`;
+        suppressKeyboardEvent: (p: SuppressKeyboardEventParams<Order>) => this.suppressActionButtonKeyboardEvent(p),
+        cellRenderer: OrderGridActionCellRenderer,
+        cellRendererParams: {
+          buttonClass: 'btn-delete-order-row',
+          iconHtml: deleteIcon,
+          buttonStyle: 'display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;cursor:pointer;background:#fff;color:#666;border:1px solid #ddd;border-radius:8px;',
+          getTitle: () => this.translate.instant('ORDERS.DELETE_ORDER') || 'Delete',
+          isVisible: (order: Order) => this.canDeleteThisOrder(order),
+          ngZone: this.ngZone,
+          onAction: (order: Order) => {
+            this.statusDropdownOpen.set(null);
+            this.itemStatusDropdownOpen.set(null);
+            this.deleteOrder(order);
+          },
         },
       }] : []),
     ];
-  }
+  });
 
-  defaultColDef: ColDef = {
+  readonly defaultColDef: ColDef = {
     sortable: true,
     filter: true,
     resizable: true,
   };
 
+  private readonly onDocumentClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest('.status-control') && !target?.closest('.item-status-control')) {
+      this.statusDropdownOpen.set(null);
+      this.itemStatusDropdownOpen.set(null);
+    }
+  };
+
   ngOnInit() {
+    this.translate.onLangChange
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.gridLocaleVersion.update(v => v + 1));
+    this.translate.onTranslationChange
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.gridLocaleVersion.update(v => v + 1));
     this.tableScopeQuerySub = this.route.queryParamMap.subscribe(q => {
       const t = q.get('table');
       const id = t != null && t !== '' ? Number(t) : NaN;
@@ -3049,18 +3203,13 @@ export class OrdersComponent implements OnInit, OnDestroy {
     }
 
     // Close dropdowns when clicking outside
-    document.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest('.status-control') && !target.closest('.item-status-control')) {
-        this.statusDropdownOpen.set(null);
-        this.itemStatusDropdownOpen.set(null);
-      }
-    });
+    document.addEventListener('click', this.onDocumentClick);
   }
 
   ngOnDestroy() {
     this.wsSub?.unsubscribe();
     this.tableScopeQuerySub?.unsubscribe();
+    document.removeEventListener('click', this.onDocumentClick);
   }
 
   clearTableScope() {
@@ -3953,10 +4102,12 @@ export class OrdersComponent implements OnInit, OnDestroy {
       next: (p) => {
         this.orderPaymentCanUnmark.set(!!p.can_unmark_paid);
         this.canDeletePaidOrdersPolicy.set(!!p.can_delete_paid_orders);
+        this.historyGridApi?.refreshCells({ columns: ['delete_order'] });
       },
       error: () => {
         this.orderPaymentCanUnmark.set(false);
         this.canDeletePaidOrdersPolicy.set(false);
+        this.historyGridApi?.refreshCells({ columns: ['delete_order'] });
       },
     });
   }
@@ -3988,15 +4139,19 @@ export class OrdersComponent implements OnInit, OnDestroy {
     this.facturaEmailTo = this.prefillFacturaEmail(order);
     this.emailingFactura.set(false);
     this.facturaFiscalInvoice.set(null);
-    this.api.getBillingCustomers().subscribe({
-      next: list => {
-        this.facturaCustomers.set(list);
-        if (!this.facturaEmailTo.trim()) {
-          this.facturaEmailTo = this.prefillFacturaEmail(order, list);
-        }
-      },
-      error: () => this.facturaCustomers.set([])
-    });
+    if (this.canReadBillingCustomers()) {
+      this.api.getBillingCustomers().subscribe({
+        next: list => {
+          this.facturaCustomers.set(list);
+          if (!this.facturaEmailTo.trim()) {
+            this.facturaEmailTo = this.prefillFacturaEmail(order, list);
+          }
+        },
+        error: () => this.facturaCustomers.set([])
+      });
+    } else {
+      this.facturaCustomers.set([]);
+    }
     this.loadFiscalAltaForOrder(order.id, 'factura');
   }
 
@@ -4045,10 +4200,14 @@ export class OrdersComponent implements OnInit, OnDestroy {
       next: list => this.editOrderTenantProducts.set(list),
       error: () => this.editOrderTenantProducts.set([])
     });
-    this.api.getBillingCustomers().subscribe({
-      next: list => this.editOrderBillingCustomers.set(list),
-      error: () => this.editOrderBillingCustomers.set([])
-    });
+    if (this.canReadBillingCustomers()) {
+      this.api.getBillingCustomers().subscribe({
+        next: list => this.editOrderBillingCustomers.set(list),
+        error: () => this.editOrderBillingCustomers.set([])
+      });
+    } else {
+      this.editOrderBillingCustomers.set([]);
+    }
     this.loadFiscalAltaForOrder(order.id, 'edit');
     if (order.table_id != null) {
       this.api.getStaffMenuToken(order.table_id).subscribe({
@@ -4136,30 +4295,6 @@ export class OrdersComponent implements OnInit, OnDestroy {
           this.showToast(msg, 'error');
         },
       });
-  }
-
-  onGridClick(event: Event) {
-    const target = event.target as HTMLElement;
-    const facturaBtn = target.closest('.btn-factura-row');
-    const editBtn = target.closest('.btn-edit-order-row');
-    const deleteBtn = target.closest('.btn-delete-order-row');
-    if (editBtn) {
-      const id = +(editBtn.getAttribute('data-order-id') || 0);
-      const order = this.orders().find(o => o.id === id);
-      if (order) this.openEditOrderModal(order);
-      return;
-    }
-    if (facturaBtn) {
-      const id = +(facturaBtn.getAttribute('data-order-id') || 0);
-      const order = this.orders().find(o => o.id === id);
-      if (order) this.openFacturaModal(order);
-      return;
-    }
-    if (deleteBtn) {
-      const id = +(deleteBtn.getAttribute('data-order-id') || 0);
-      const order = this.orders().find(o => o.id === id);
-      if (order) this.deleteOrder(order);
-    }
   }
 
   saveFacturaCustomerAndClose() {

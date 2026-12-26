@@ -6416,6 +6416,7 @@ export class ApiService {
 
     const base = `${wsUrl}/tenant/${tenantId}`;
     const wsEndpoint = token ? `${base}?token=${encodeURIComponent(token)}` : base;
+    const safeWsEndpoint = wsEndpoint.replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]');
 
     try {
       this.ws = new WebSocket(wsEndpoint);
@@ -6478,7 +6479,7 @@ export class ApiService {
       this.ws.onerror = () => {
         // Browser fires error then close; avoid multi-line spam when auth will close with 1008 (#532)
         if (!environment.production && !this.wsAuthFailed) {
-          console.warn('WebSocket error (see close event for code/reason); URL:', wsEndpoint);
+          console.warn('WebSocket error (see close event for code/reason); URL:', safeWsEndpoint);
         }
         this.ws?.close();
       };
@@ -6491,12 +6492,12 @@ export class ApiService {
         }
         if (!environment.production) {
           console.log('WebSocket connection opened successfully');
-          console.log('WebSocket URL:', wsEndpoint);
+          console.log('WebSocket URL:', safeWsEndpoint);
         }
       };
     } catch (error) {
       console.error('Failed to create WebSocket connection:', error);
-      console.error('WebSocket URL attempted:', wsEndpoint);
+      console.error('WebSocket URL attempted:', safeWsEndpoint);
     }
   }
 

@@ -82,6 +82,51 @@ class TestWsBridgeTenantAuth(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(ok)
             self.assertEqual(code, 1013)
 
+    def test_sensitive_ws_tokens_and_headers_are_redacted_in_logs(self) -> None:
+        secret_tok = "eyJhbGciOiJIUzI1NiJ9.supersecret.signature123"
+        safe_qs = ws_main.redact_query_string(f"foo=bar&token={secret_tok}&lang=en")
+        self.assertNotIn(secret_tok, safe_qs)
+        self.assertIn("foo=bar", safe_qs)
+        self.assertIn("REDACTED", safe_qs)
+
+        safe_headers = ws_main.redact_mapping(
+            {"authorization": f"Bearer {secret_tok}", "host": "localhost:8021"},
+            ws_main._SENSITIVE_HEADER_KEYS,
+        )
+        self.assertEqual(safe_headers["authorization"], "[REDACTED]")
+        self.assertEqual(safe_headers["host"], "localhost:8021")
+
+        import logging
+
+        record = logging.LogRecord(
+            name="uvicorn.access",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg='%s - "%s %s HTTP/%s" %d',
+            args=("127.0.0.1:1234", "GET", f"/tenant/1?token={secret_tok}", "1.1", 101),
+            exc_info=None,
+        )
+        ws_main._RedactAccessLogFilter().filter(record)
+        rendered = record.getMessage()
+        self.assertNotIn(secret_tok, rendered)
+        self.assertIn("[REDACTED]", rendered)
+
+
+        ws_main._install_log_redaction_filters()
+        ws_err_record = logging.LogRecord(
+            name="uvicorn.error",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg='%s - "WebSocket %s" [accepted]',
+            args=("127.0.0.1:1234", f"/tenant/1?token={secret_tok}"),
+            exc_info=None,
+        )
+        self.assertTrue(logging.getLogger("uvicorn.error").filter(ws_err_record))
+        self.assertNotIn(secret_tok, ws_err_record.getMessage())
+        self.assertIn("[REDACTED]", ws_err_record.getMessage())
+
 
 if __name__ == "__main__":
     unittest.main()
