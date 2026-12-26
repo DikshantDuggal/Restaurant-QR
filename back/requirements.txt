@@ -2,7 +2,7 @@ fastapi>=0.168.3
 uvicorn[standard]>=0.56.0
 
 # ORM (Pydantic + SQLAlchemy)
-sqlmodel>=0.0.50
+sqlmodel>=0.0.51
 
 # Postgres driver (SQLAlchemy "postgresql+psycopg://")
 psycopg[binary]>=3.3.10
