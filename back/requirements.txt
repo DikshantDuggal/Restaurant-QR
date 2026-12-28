@@ -47,4 +47,4 @@ openpyxl>=3.1.5
 
 # Tests (FastAPI TestClient requires httpx; pytest for discovery in CI/container)
 httpx>=0.29.0
-pytest>=8.3.0
+pytest>=9.2.0
