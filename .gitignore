@@ -87,3 +87,15 @@ dist/
 front/public/.well-known/indexnow-key.txt
 front/public/*-indexnow*.txt
 
+# Reproducible QA binary/media artifacts (keep QA scripts tracked)
+qa/artifacts/
+qa/test-results/
+qa/playwright-report/
+
+# Ignore legacy/archive deliverable bundles while keeping current QA PDF trackable
+deliverables/*.zip
+deliverables/screenshots/
+deliverables/*.json
+deliverables/SATISFECHO_*.pdf
+
+

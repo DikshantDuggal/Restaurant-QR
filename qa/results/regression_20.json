@@ -1,0 +1,231 @@
+{
+  "suite": "regression_20",
+  "total": 20,
+  "passed": 20,
+  "failed": 0,
+  "skipped": 0,
+  "blocked": 0,
+  "elapsedMs": 215039,
+  "cases": [
+    {
+      "id": "REG-001",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "AG Grid Order History Edit button preserves sameButton DOM element on real mouse click in Chromium",
+      "status": "PASSED",
+      "durationMs": 13688.9,
+      "detail": "{\"hasDown\":true,\"hasUp\":true,\"sameButton\":true,\"originalButtonConnected\":true,\"clickFired\":true}",
+      "evidence": null
+    },
+    {
+      "id": "REG-002",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "webkit",
+      "title": "AG Grid Order History Edit button preserves sameButton DOM element in Playwright WebKit",
+      "status": "PASSED",
+      "durationMs": 15867,
+      "detail": "{\"hasDown\":true,\"hasUp\":true,\"sameButton\":true,\"originalButtonConnected\":true,\"clickFired\":true}",
+      "evidence": null
+    },
+    {
+      "id": "REG-003",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "AG Grid Order History Print button opens Factura modal on physical mouse click without replacement",
+      "status": "PASSED",
+      "durationMs": 9974.1,
+      "detail": "{\"hasDown\":true,\"hasUp\":true,\"sameButton\":true,\"originalButtonConnected\":true,\"clickFired\":true}",
+      "evidence": null
+    },
+    {
+      "id": "REG-004",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "AG Grid Delete button pointerdown does NOT trigger deletion; confirmation modal required",
+      "status": "PASSED",
+      "durationMs": 22517.2,
+      "detail": "{\"confirmedDeletes\":1}",
+      "evidence": null
+    },
+    {
+      "id": "REG-005",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "AG Grid row reference stability keeps focused action button intact during live refresh",
+      "status": "PASSED",
+      "durationMs": 12161.2,
+      "detail": "{\"sameAfterIdle\":true}",
+      "evidence": null
+    },
+    {
+      "id": "REG-006",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "AG Grid action button keyboard Enter accessibility opens Edit dialog",
+      "status": "PASSED",
+      "durationMs": 10491.1,
+      "detail": "Keyboard Enter opened Edit modal cleanly",
+      "evidence": null
+    },
+    {
+      "id": "REG-007",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "webkit",
+      "title": "/api/billing-customers unauth 401 & authGuard redirects unauthenticated /customers in WebKit",
+      "status": "PASSED",
+      "durationMs": 14723.2,
+      "detail": "{\"api401\":true,\"guardedRedirect\":\"http://127.0.0.1:4202/login\"}",
+      "evidence": null
+    },
+    {
+      "id": "REG-008",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "Concurrent 401 calls during expired session deduplicate /refresh without logout storm",
+      "status": "PASSED",
+      "durationMs": 5557.4,
+      "detail": "{\"refreshCalls\":0}",
+      "evidence": null
+    },
+    {
+      "id": "REG-009",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "WebSocket auth token redacted in browser console logs during live WS connection",
+      "status": "PASSED",
+      "durationMs": 23886.5,
+      "detail": "{\"wsUrlsLogged\":2}",
+      "evidence": null
+    },
+    {
+      "id": "REG-010",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "pos-ws-bridge container logs contain zero raw WS ?token=JWT strings",
+      "status": "PASSED",
+      "durationMs": 947.9,
+      "detail": "{\"scannedLines\":302}",
+      "evidence": null
+    },
+    {
+      "id": "REG-011",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "Network disconnect & reconnect recovers guest menu cleanly in Chromium",
+      "status": "PASSED",
+      "durationMs": 5218.1,
+      "detail": "offline->online recovery verified",
+      "evidence": null
+    },
+    {
+      "id": "REG-012",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "All 6 Docker containers report healthy status cleanly",
+      "status": "PASSED",
+      "durationMs": 625.8,
+      "detail": "{\"healthyContainers\":6}",
+      "evidence": null
+    },
+    {
+      "id": "REG-013",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "BUG-005 paid order blocks guest cancellation (DELETE /menu/{token}/order/{id})",
+      "status": "PASSED",
+      "durationMs": 62.8,
+      "detail": "{\"blockedStatus\":400}",
+      "evidence": null
+    },
+    {
+      "id": "REG-014",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "webkit",
+      "title": "BUG-006 Kitchen & Bar default fallback routing keeps food out of /bar and drinks out of /kitchen in WebKit",
+      "status": "PASSED",
+      "durationMs": 22010.9,
+      "detail": "{\"orderId\":3248}",
+      "evidence": null
+    },
+    {
+      "id": "REG-015",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "BUG-007 cancelled KDS item retains visible cancelled state on order payload",
+      "status": "PASSED",
+      "durationMs": 379.4,
+      "detail": "{\"cancelledItemId\":3071}",
+      "evidence": null
+    },
+    {
+      "id": "REG-016",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "BUG-010 Revolut remaining balance validation blocks fully paid order checkout",
+      "status": "PASSED",
+      "durationMs": 33,
+      "detail": "{\"status\":400}",
+      "evidence": null
+    },
+    {
+      "id": "REG-017",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "BUG-012 consistent active-item exclusion removes cancelled item from unpaid order total",
+      "status": "PASSED",
+      "durationMs": 731.9,
+      "detail": "{\"before\":1050,\"after\":600,\"apiNewTotal\":600}",
+      "evidence": null
+    },
+    {
+      "id": "REG-018",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "BUG-017 default Guest Menu maintains non-white readable ink on section titles",
+      "status": "PASSED",
+      "durationMs": 5657.2,
+      "detail": "{\"inkColor\":\"rgb(28, 25, 23)\"}",
+      "evidence": null
+    },
+    {
+      "id": "REG-019",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "api",
+      "title": "BUG-019 batched GET /orders SQL count stays flat O(1) across 25 orders",
+      "status": "PASSED",
+      "durationMs": 15571.5,
+      "detail": "{\"batchedFinancialSqlCount\":3}",
+      "evidence": null
+    },
+    {
+      "id": "REG-020",
+      "category": "Regression",
+      "suite": "regression_20",
+      "engine": "chromium",
+      "title": "Full invoice calculation & browser print/PDF output match itemized order math",
+      "status": "PASSED",
+      "durationMs": 8236,
+      "detail": "{\"invoicePdfBytes\":325954}",
+      "evidence": null
+    }
+  ]
+}

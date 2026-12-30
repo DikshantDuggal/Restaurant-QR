@@ -1,0 +1,15 @@
+{
+  "name": "satisfecho-pos-qa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reproducible Playwright Chromium + WebKit QA automation harness for Restaurant-QR / Satisfecho POS",
+  "scripts": {
+    "smoke": "node smoke_browsers.mjs",
+    "qa:all": "node run-all-qa.mjs"
+  },
+  "dependencies": {
+    "@playwright/test": "1.66.1",
+    "playwright": "1.66.1"
+  }
+}

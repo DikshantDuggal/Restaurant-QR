@@ -1,0 +1,231 @@
+{
+  "suite": "payments_billing_20",
+  "total": 20,
+  "passed": 20,
+  "failed": 0,
+  "skipped": 0,
+  "blocked": 0,
+  "elapsedMs": 58425,
+  "cases": [
+    {
+      "id": "PAY-001",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Partial & final Cash payment legs update remaining due balance accurately",
+      "status": "PASSED",
+      "durationMs": 865.5,
+      "detail": "{\"orderId\":3098,\"totalCents\":2400,\"remainingAfterHalf\":1200}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-002",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Equal multi-way split bill transitions order to paid once fully settled",
+      "status": "PASSED",
+      "durationMs": 534.7,
+      "detail": "{\"settledOrderId\":3098,\"status\":\"paid\"}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-003",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Itemized split bill settlement by order_item_ids",
+      "status": "PASSED",
+      "durationMs": 1074.9,
+      "detail": "{\"orderId\":3099}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-004",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Tip recording (tip_amount_cents & tip_percent) stored distinctly on payment",
+      "status": "PASSED",
+      "durationMs": 413.7,
+      "detail": "{\"orderId\":3100}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-005",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Voiding/deleting a payment leg reopens remaining unpaid due balance",
+      "status": "PASSED",
+      "durationMs": 606,
+      "detail": "{\"orderId\":3101,\"deletedLegId\":377}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-006",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "mark-paid and unmark-paid lifecycle enforces manager policy and restores unpaid state",
+      "status": "PASSED",
+      "durationMs": 931.9,
+      "detail": "{\"orderId\":3101}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-007",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Overpayment beyond order total blocked cleanly without double payment leg",
+      "status": "PASSED",
+      "durationMs": 570.9,
+      "detail": "{\"duplicateBlockedStatus\":400}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-008",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Billing customer CRUD & order invoice linking",
+      "status": "PASSED",
+      "durationMs": 345.8,
+      "detail": "{\"billingCustomerId\":194}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-009",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Order invoice calculation breakdown preserves item net + tax sum math",
+      "status": "PASSED",
+      "durationMs": 130.3,
+      "detail": "{\"lineSumCents\":2400,\"totalCents\":2400}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-010",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Fiscal invoice endpoints respond cleanly according to configured tenant fiscal mode",
+      "status": "PASSED",
+      "durationMs": 102.7,
+      "detail": "{\"getStatus\":404}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-011",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "chromium",
+      "title": "Print Invoice dialog & printable breakdown render accurately in Chromium",
+      "status": "PASSED",
+      "durationMs": 16994.3,
+      "detail": "{\"pdfBytes\":319124}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-012",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Invoice email endpoint validates recipient format & handles SMTP gracefully",
+      "status": "PASSED",
+      "durationMs": 136.6,
+      "detail": "{\"invalidEmailStatus\":422}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-013",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Manual UPI QR generates exact amount upi://pay URI with auto_confirmed=false & pending_verification",
+      "status": "PASSED",
+      "durationMs": 326.3,
+      "detail": "{\"orderId\":3102,\"upiStatus\":\"pending_verification\"}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-014",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Staff cashier verifies Manual UPI collection via mark-paid -> paid",
+      "status": "PASSED",
+      "durationMs": 432.2,
+      "detail": "{\"confirmedOrderId\":3102}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-015",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Razorpay valid HMAC-SHA256 payment.captured webhook marks order paid",
+      "status": "PASSED",
+      "durationMs": 686.6,
+      "detail": "{\"orderId\":3103,\"totalCents\":1200}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-016",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Razorpay rejects tampered HMAC (401) & deduplicates replayed event_id without double leg",
+      "status": "PASSED",
+      "durationMs": 167.2,
+      "detail": "{\"badSigStatus\":401,\"duplicate\":true}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-017",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Stripe webhook rejects invalid Stripe-Signature (400) & validates HMAC cleanly",
+      "status": "PASSED",
+      "durationMs": 857.7,
+      "detail": "{\"orderId\":3104,\"stripeStatus\":200}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-018",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Revolut checkout rejects already-paid order & Revolut webhook validates v1 HMAC",
+      "status": "PASSED",
+      "durationMs": 122.2,
+      "detail": "{\"paidBlock\":400,\"badRevSig\":400}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-019",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "api",
+      "title": "Appending public order items onto already-paid order ID is rejected or routed to a separate new order without mutating paid order",
+      "status": "PASSED",
+      "durationMs": 398.6,
+      "detail": "{\"newIsolatedOrderId\":3105,\"paidOrderIdUnchanged\":3098}",
+      "evidence": null
+    },
+    {
+      "id": "PAY-020",
+      "category": "Payment & Billing",
+      "suite": "payments_billing_20",
+      "engine": "webkit",
+      "title": "Customer payment status synchronizes immediately to live Diner QR Menu in WebKit",
+      "status": "PASSED",
+      "durationMs": 5751.7,
+      "detail": "{\"syncedOrderId\":3106,\"status\":\"paid\"}",
+      "evidence": null
+    }
+  ]
+}

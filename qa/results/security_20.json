@@ -1,0 +1,231 @@
+{
+  "suite": "security_20",
+  "total": 20,
+  "passed": 20,
+  "failed": 0,
+  "skipped": 0,
+  "blocked": 0,
+  "elapsedMs": 108352,
+  "cases": [
+    {
+      "id": "SEC-001",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Unauthenticated access to protected endpoints returns 401",
+      "status": "PASSED",
+      "durationMs": 162.3,
+      "detail": "{\"endpointsChecked\":7}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-002",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Cross-tenant IDOR on Orders blocked (Tenant A cannot view/mutate Tenant B order)",
+      "status": "PASSED",
+      "durationMs": 386.7,
+      "detail": "order IDOR blocked (403/404)",
+      "evidence": null
+    },
+    {
+      "id": "SEC-003",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Cross-tenant IDOR on Products & Tables blocked",
+      "status": "PASSED",
+      "durationMs": 297.3,
+      "detail": "product & table IDOR blocked",
+      "evidence": null
+    },
+    {
+      "id": "SEC-004",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Cross-tenant IDOR on Guest Assistance & Billing Customers blocked",
+      "status": "PASSED",
+      "durationMs": 288.4,
+      "detail": "assistance & billing-customer IDOR blocked",
+      "evidence": null
+    },
+    {
+      "id": "SEC-005",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Cross-tenant IDOR on Order Transfer & Payment Leg Creation blocked",
+      "status": "PASSED",
+      "durationMs": 254.5,
+      "detail": "cross-tenant transfer/payment blocked",
+      "evidence": null
+    },
+    {
+      "id": "SEC-006",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Waiter RBAC boundaries deny admin settings, user creation, taxes, inventory & reports (403)",
+      "status": "PASSED",
+      "durationMs": 454.6,
+      "detail": "{\"deniedCount\":5}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-007",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Kitchen & Bartender RBAC deny admin/billing/users/mark-paid endpoints (403)",
+      "status": "PASSED",
+      "durationMs": 415.8,
+      "detail": "kitchen & bartender RBAC enforced",
+      "evidence": null
+    },
+    {
+      "id": "SEC-008",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Accountant RBAC allows /reports/sales (200) but denies admin mutations (403)",
+      "status": "PASSED",
+      "durationMs": 446.1,
+      "detail": "accountant read/write boundary enforced",
+      "evidence": null
+    },
+    {
+      "id": "SEC-009",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Unprivileged/public client & forged bearer JWT rejected cleanly (401)",
+      "status": "PASSED",
+      "durationMs": 288.1,
+      "detail": "forged JWT rejected 401",
+      "evidence": null
+    },
+    {
+      "id": "SEC-010",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Expired JWT rejected by HTTP API & WebSocket bridge (1008)",
+      "status": "PASSED",
+      "durationMs": 5301.2,
+      "detail": "{\"httpStatus\":401,\"wsCloseCode\":1008}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-011",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Incremented token_version revokes stale JWT immediately across API and WebSocket",
+      "status": "PASSED",
+      "durationMs": 12192.3,
+      "detail": "{\"revokedHttpStatus\":401,\"wsCloseCode\":1008}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-012",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Refresh token rotation + reuse detection revokes compromised token family",
+      "status": "PASSED",
+      "durationMs": 457.4,
+      "detail": "{\"firstStatus\":200,\"reuseStatus\":401}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-013",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Table PIN protection blocks missing or wrong PIN on guest order (401/403)",
+      "status": "PASSED",
+      "durationMs": 7669.4,
+      "detail": "{\"noPinStatus\":403,\"badPinStatus\":403}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-014",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Stored XSS payloads sanitized in Staff Contract Templates & SVG uploads",
+      "status": "PASSED",
+      "durationMs": 260.8,
+      "detail": "{\"templateStatus\":422,\"svgStatus\":400}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-015",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "SQL injection probes in search parameters return safe empty/422 results (zero 500s)",
+      "status": "PASSED",
+      "durationMs": 364.3,
+      "detail": "{\"probesTested\":3}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-016",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "SSRF protection blocks private/loopback/metadata IPs on BYOD custom domain verify",
+      "status": "PASSED",
+      "durationMs": 560,
+      "detail": "SSRF loopback & link-local CIDRs blocked cleanly",
+      "evidence": null
+    },
+    {
+      "id": "SEC-017",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Path traversal attempts on upload download routes rejected cleanly (400/404)",
+      "status": "PASSED",
+      "durationMs": 54.7,
+      "detail": "path traversal rejected",
+      "evidence": null
+    },
+    {
+      "id": "SEC-018",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Per-table public guest assistance throttling isolates abusive table from unrelated tables",
+      "status": "PASSED",
+      "durationMs": 101.9,
+      "detail": "{\"tableBStatus\":200}",
+      "evidence": null
+    },
+    {
+      "id": "SEC-019",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "api",
+      "title": "Gateway & fiscal secrets encrypted at rest (enc:v1:) & absent from public responses/logs",
+      "status": "PASSED",
+      "durationMs": 8606.3,
+      "detail": "Encrypted at rest & masked cleanly",
+      "evidence": null
+    },
+    {
+      "id": "SEC-020",
+      "category": "Security",
+      "suite": "security_20",
+      "engine": "chromium",
+      "title": "CORS reflects only configured origins & security headers set on contract HTML print",
+      "status": "PASSED",
+      "durationMs": 7607.3,
+      "detail": "{\"acao\":null,\"unauthRedirectUrl\":\"http://127.0.0.1:4202/login\"}",
+      "evidence": null
+    }
+  ]
+}
