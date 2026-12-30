@@ -1,38 +1,40 @@
 # Satisfecho POS - Final QA Verification Checklist
 
-Last Updated: 2026-12-26 (`f0c9394cc` Final Verification Pass)
+Last Updated: 2026-12-30 (`27dc6795b` Comprehensive QA Pass)
 
-Status Legend: `PASS`, `PASS (WITH NOTES)`
+Status Legend: `PASS`, `PASS (WITH NOTES)`, `FAIL (OPEN DEFECT)`
 
 ## 1. Git, Repository & AGPL-3.0 Compliance
 | Check Item | Status | Evidence |
 |---|---|---|
-| Branch `development` & clean commit history preserved (no force-push/reset) | PASS | Commits `fe60905a5`..`f0c9394cc` cleanly layered |
+| Branch `development` & clean commit history preserved (no force-push/reset) | PASS | Tested commit SHA `27dc6795b0a03a5493829afb4b1e1652af451174` on `development` |
 | AGPL-3.0 `LICENSE` & contributor notices intact | PASS | `LICENSE` preserved; zero incompatible closed SDKs added |
-| `.gitignore` excludes `config.env`, `.secrets`, `deliverables/` | PASS | Verified via `git check-ignore -v` |
+| `.gitignore` excludes secrets (`config.env`, `.secrets`) & binary QA captures | PASS | Verified via `git check-ignore -v` and `scripts/git-hooks/pre-commit` patterns |
 | Markdown long-dash & exact npm dependency gates | PASS | `check-markdown-no-long-dashes.py` exit `0`; `35` direct npm deps exact-pinned |
 
-## 2. Backend, Security & Concurrency Checks
+## 2. Backend, Security & Concurrency Checks (`27dc6795b`)
 | Check Item | Status | Evidence |
 |---|---|---|
-| Full backend Pytest suite (`1011 passed, 4 skipped`) | PASS | Executed `pytest /app/tests` on `f0c9394cc` (`343.99s`; skips: 3 print-agent mount, 1 Twilio) |
-| Shared-table cart Redis concurrency fix (`BUG-018`) & `/orders` query batching (`BUG-019`) | PASS | Verified in `test_table_cart.py` (`8` threads) + `test_list_orders_perf.py` (`<=18` queries for 25 orders) + full suite |
-| WebSocket bridge auth, role restriction & `token_version` revocation | PASS | `6/6` `ws-bridge` unittest (`0.013s`) + live `docker restart pos-ws-bridge` E2E `#17` |
-| Active-item filter consistency (`BUG-012`), encrypted legacy secrets (`SEC-004`), per-table assistance throttling (`SEC-006`) | PASS | Verified in `test_security_phase1_hardening.py` & `test_guest_assistance.py` inside full `1011`-pass run |
-| Concurrency benchmarks (`12` orders, `10` stock deductions, `4` KDS workers, `8` webhooks, `12` `/orders`) | PASS | Zero stock overdraft (`0.0`), strict `409` KDS race (`1` win / `3` conflict), `1` webhook leg, `/orders` p95 `659.8 ms` |
+| Full backend Pytest suite (`1,011 passed, 4 skipped`) | PASS | Executed `pytest /app/tests` (`523.39s`; skips: 3 print-agent mount, 1 Twilio) |
+| WebSocket bridge auth, role restriction & token-redaction logs (`7/7`) | PASS | `unittest test_secret_key.py test_ws_auth.py` (`0.102s`) + `REG-009` + `REG-010` |
+| Security QA Suite (`security_20`: IDOR, RBAC, JWT/WS, PIN, XSS, SQLi, SSRF, traversal, throttling) | PASS | **`20 / 20 PASSED`** (`qa/results/security_20.json`) |
+| Product Image Upload Magic-Byte Validation (`EDGE-029` / `BUG-021` / `SEC-007`) | FAIL (OPEN DEFECT) | Disguised `.png` non-image accepted `200 OK`; logged in `BUG_TRACKER.md` & `SECURITY_AUDIT.md` |
+| Concurrency benchmarks (`12` & `20` orders, `10` stock race, `8` KDS race, `8` webhook replay, `10` cart lock) | PASS | `14 / 15` `performance_15` passed (`PERF-015` flagged `BUG-020`) |
 
-## 3. Frontend & Localization Checks
+## 3. Frontend, Regression & Localization Checks (`27dc6795b`)
 | Check Item | Status | Evidence |
 |---|---|---|
-| Angular Karma unit suite (`ng test`) incl. Auth, Guards, KDS, Waiter, Menu, Recipes, Reports | PASS | `TOTAL: 68 SUCCESS` on `f0c9394cc` (headless Edge) |
-| Angular production/SSR build (`ng build`) | PASS (WITH NOTES) | Exit `0` (initial bundle `542.64 kB` vs `500 kB` budget, `menu.component.scss` `48.88 kB`, `NG8113` warnings disclosed) |
-| 11-locale i18n parity incl. Hindi (`hi`) & Punjabi (`pa`) | PASS | `4,486` leaves in `en.json`, `0` missing across all locales |
+| Angular Karma unit suite (`ng test`) & `ng build` | PASS (WITH NOTES) | **`77 / 77 SUCCESS`** (`Edge 159`); `ng build` exit `0` (`542.92 kB` budget warning) |
+| Mandatory `27dc6795b` Regressions (`regression_20`: AG Grid real mouse Chromium/WebKit, `/billing-customers` 401, WS token redaction, offline/online, KDS, SQL batching, Print PDF) | PASS | **`20 / 20 PASSED`** (`qa/results/regression_20.json`) |
+| `/staff/orders` `NG0100` & `POST /api/client-errors` HTTP 500 (`PERF-015` / `FUNC-050` / `BUG-020`) | FAIL (OPEN DEFECT) | `slowapi` missing `response: Response`; logged in `BUG_TRACKER.md` |
+| Guest QR Menu Add-to-Cart Icon Button Labels (`UIUX-012` / `BUG-022`) | FAIL (OPEN DEFECT) | 3 visible buttons missing `aria-label`; UI/UX `24 / 25` passed (`hi`, `pa`, `ar` RTL verified live) |
+| 11-locale i18n parity (`4,486` leaves) | PASS | `check-i18n-locale-parity.py --sample 40` -> `PASS` (`0` missing) |
 
-## 4. Live E2E, Responsive & Operations Checks
+## 4. Payments, Docker & Backup Operations Checks (`27dc6795b`)
 | Check Item | Status | Evidence |
 |---|---|---|
-| All `37/37` live browser workflows (onboarding, QR menu, Kitchen/Bar, WS restart, Call Waiter, transfers, UPI/cash, inventory/cancel/wastage, Reports TZ/CSV, Hindi & Punjabi) | PASS | `WORKFLOWS_PASSED: 37 / 37`, `HTTP_5XX: 0`, `CLEANUP_OK` (`10` PNGs including `10_reports_punjabi_tz.png`; 1 expected `409` conflict log on `#25`) |
-| `20/20` responsive layout checks (`360px`, `390px`, `768px`, `1024px`, `1440px` x `/waiter`, `/kitchen`, `/reports`, `/menu/:token`) | PASS | `OVERFLOW_ROUTES: []` (`0px` overflow across all 20 checks) |
-| Virgin empty DB migration bootstrap (`185` migrations) & all `6/6` container healthchecks | PASS | `VIRGIN_DB_OK 185\|20261226100000`; `docker ps` shows all 6 containers `(healthy)` |
-| Non-destructive PostgreSQL backup, SHA-256 & restore verification | PASS | `BACKUP_VERIFY_OK migrations=185` |
-| All engineering PDFs, presentation PDF & handover ZIP generated and visually verified | PASS | Built into `deliverables/` & visually opened |
+| Payments & Billing QA Suite (`payments_billing_20`: cash/split legs, Manual UPI, Razorpay/Stripe/Revolut webhooks, invoice math & PDF) | PASS | **`20 / 20 PASSED`** (`qa/results/payments_billing_20.json`) |
+| Functional & Edge Case Suites (`functional_50`: `49/50`, `edge_cases_30`: `29/30`) | PASS (WITH OPEN BUGS) | Only `FUNC-050` (`BUG-020`) and `EDGE-029` (`BUG-021`) failed across 80 checks |
+| Non-destructive PostgreSQL backup, SHA-256 & restore verification | PASS | `BACKUP_VERIFY_OK migrations=185` (`scripts/verify-backup.sh`) |
+| Clean QA database hygiene (`leftoverQaTenants`) | PASS | `0` leftover QA tenants after suite completion (`qa/results/qa_summary.json`) |
+| Engineering Markdown Reports & Comprehensive PDF Deliverable | PASS | Updated `reports/*.md` + `deliverables/RESTAURANT_QR_COMPREHENSIVE_QA_REPORT.pdf` |

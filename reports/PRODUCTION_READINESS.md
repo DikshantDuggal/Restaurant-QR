@@ -1,29 +1,31 @@
 # Satisfecho POS - Production Readiness Assessment
 
-**Assessment Date:** 2026-12-26 (`f0c9394cc`)  
-**Verdict:** **READY** (for self-hosted Docker deployment with operator environment/DNS/TLS provisioning and disclosed non-blocking warnings)
+**Assessment Date:** 2026-12-30 (Tested Commit SHA: `27dc6795b0a03a5493829afb4b1e1652af451174`)  
+**Verdict:** **READY WITH LIMITATIONS** (conditional go-live: remediate open **P1 `BUG-020`** and **P1 `BUG-021`/`SEC-007`**, and apply multi-worker + TLS/secrets production configuration prior to public multi-tenant launch)
 
 ---
 
 ## 1. Verdict Rationale
 
-All seven implementation phases, Feature Areas A-J, post-audit security/bug fixes (`57f7ab832`, `332605891`, `7ff23411a`), and performance/reliability hardening (`f0c9394cc`) are complete and verified against the live running stack:
-- Complete backend suite passed after all code changes (`1011 passed, 4 skipped` on `f0c9394cc`), alongside `6/6` `ws-bridge` tests and `68/68` Angular Karma specs (including dedicated auth component & route guard specs).
-- Live headless Edge browser E2E passed **`37 / 37`** workflows with `0` HTTP 5xx errors and **`0px`** horizontal overflow across all 20 viewport/route checks (`360px-1440px`), including live `pos-ws-bridge` restart recovery and Punjabi (`pa`) / Hindi (`hi`) reports UI.
-- All 6 Docker services (`pos-front`, `pos-haproxy`, `pos-ws-bridge`, `pos-back`, `pos-postgres`, `pos-redis`) define healthchecks and report `(healthy)`. Production Compose disables Uvicorn `--reload` and boots multi-worker ASGI (`--workers ${UVICORN_WORKERS:-2}`) safely under PostgreSQL advisory migration locking.
-- Virgin PostgreSQL 18 initialization (`185` migrations), backup/restore verification (`BACKUP_VERIFY_OK migrations=185`, SHA-256 `OK`), and batched `GET /orders` concurrency load checks (`p95 659.8 ms`) all pass.
+Independent automated QA across **1,099 Phase 1 unit/integration tests** (`1,011` pytest + `7` `ws-bridge` + `77` Karma + `4` env-skips) and **180 new end-to-end Chromium, WebKit, and API scenarios** (`176 passed, 4 failed, 0 skipped, 0 blocked`) confirmed that core restaurant workflows, `27dc6795b` AG Grid pointer stability (`sameButton: true`), Fail-Closed `authGuard` + `/refresh` deduplication, WebSocket JWT redaction, `20/20` Security & IDOR controls, `20/20` Payment/Billing/Webhook flows, and SHA-256 database backup/restore verification all operate reliably.
+
+At the same time, testing uncovered **two P1 defects** and **two P2/P3 defects** plus one cold-load i18n polish issue that warrant conditional gating before public untrusted-tenant rollout:
+1. **`BUG-020` (P1 Crash / Telemetry 500):** `POST /api/client-errors` lacks `response: Response` under `@limiter.limit("30/minute")` (`back/app/main.py:6565-6572`), failing every error report with HTTP `500`, triggered repeatedly by `NG0100` second-tick string changes on `/staff/orders` (`front/src/app/orders/orders.component.ts:4530-4533`).
+2. **`BUG-021` / `SEC-007` (P1 Security):** `POST /api/products/{id}/image` persists disguised non-image files (`shell.png` -> `200 OK`) when `Image.open()` fails (`back/app/main.py:2310-2326, 1196-1199`).
+3. **`BUG-023` (P2 Data Integrity) & `BUG-022` (P3 A11y):** Tenant purge cascade misses newer Phase 2-7 FK tables; QR menu card icon `+` buttons omit accessible labels.
 
 ---
 
-## 2. Production Readiness Scorecard
+## 2. Production Readiness Scorecard (`27dc6795b`)
 
 | Domain | Status | Summary Basis |
 |---|---|---|
-| Core Functional Completeness (Areas A-G) | PASS | `37/37` live browser workflows covering QR menu, Call Waiter, KDS/Bar concurrency, Waiter transfers, BOM inventory, TZ reports, Manual UPI/Razorpay, Hindi & Punjabi |
-| Multi-Tenancy & Application Security (Area H) | PASS | `SEC-001`..`SEC-006` resolved and verified in full `1011`-pass backend suite |
-| Docker, Multi-Worker Prod & Backups (Area J) | PASS | All 6 containers `(healthy)`, virgin `185`-migration init, SHA-256 verified restore, multi-worker prod ASGI |
-| Regression & Responsive Coverage | PASS | `1011` backend Pytest + `6` WS + `68` Karma + `37/37` E2E + `20/20` responsive layout checks (`0px` overflow) |
-| Build Warnings & Legacy Row Hygiene | PASS (WITH NOTES) | Non-blocking Angular bundle budget (`542.64 kB`) & `NG8113` compiler warnings; historical secret rows & operator credentials disclosed in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) |
+| Core Functional Workflows (`functional_50`) | **PASS (WITH P1 UI 500 NOTE)** | `49/50` passed; `FUNC-050` hit `BUG-020` (`POST /api/client-errors` `500`) on WebKit `/staff/orders` |
+| UI/UX & Localization (`ui_ux_25`) | **PASS (WITH A11Y NOTE)** | `24/25` passed (`0px` overflow across Chromium & WebKit, Hindi/Punjabi/Arabic live switch); `UIUX-012` failed on 3 unlabeled `.add-to-cart-btn` buttons (`BUG-022`) |
+| Multi-Tenancy & Security (`security_20`, `edge_cases_30`) | **CONDITIONAL (SEC-007 OPEN)** | `20/20` `security_20` passed (`SEC-001..006` verified); `EDGE-029` (`BUG-021`/`SEC-007`) open on product image upload magic-byte fallback |
+| Payments, Webhooks & Billing (`payments_billing_20`) | **PASS** | `20/20` passed across split bills, Manual UPI (`auto_confirmed=false`), Razorpay/Stripe/Revolut HMAC & replay, and Print PDF |
+| Mandatory `27dc6795b` Regressions (`regression_20`) | **PASS** | `20/20` passed in Chromium & WebKit (`sameButton: true`, keyboard Enter, `/billing-customers` `401`, WS redaction, offline reconnect, KDS, SQL batching) |
+| Performance, Concurrency & Backups (`performance_15`) | **PASS (WITH 1-WORKER & BUG-020 NOTE)** | `14/15` passed (12/20 parallel checkouts `0` failures, `6/4` stock race `0.0 kg`, `1/7` KDS `409`, `8/8` webhook `1` leg); single-worker dev `/orders` poll p50 `1,626.7 ms` vs multi-worker prod; `PERF-015` failed on `BUG-020` |
 
 ---
 

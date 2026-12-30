@@ -60,4 +60,37 @@
 - **Verified Responsive Layout Matrix (`20/20` Checks at `0px` Horizontal Overflow):**
   - Viewports tested: `360px` mobile, `390px` mobile, `768px` tablet, `1024px` tablet, `1440px` desktop.
   - Routes tested at each viewport: `/waiter`, `/kitchen`, `/reports`, `/menu/:token` (all `scrollWidth === innerWidth`, `overflowPx = 0`).
+## Latest Independent Comprehensive QA Verification (2026-12-30, Commit `27dc6795b0a03a5493829afb4b1e1652af451174`)
+
+### 1. Phase 1 Existing Automated Suites Re-Run (`27dc6795b`)
+| Check / Suite | Command | Environment | Outcome | Observed Result |
+|---|---|---|---|---|
+| Backend Pytest Full Suite | `docker exec pos-back python3 -m pytest /app/tests -v --tb=short --durations=15` | PG 18 (`185` migrations), Redis 7 | **PASS** | **`1,011 passed, 4 skipped, 256 warnings in 523.39s`** (same 4 env skips: 3 print-agent, 1 Twilio) |
+| WebSocket Bridge Auth Unit Tests | `docker exec pos-ws-bridge python -m unittest test_secret_key.py test_ws_auth.py -v` | `pos-ws-bridge` container | **PASS** | **`Ran 7 tests in 0.102s - OK`** (`+1` new token-redaction logging test from `27dc6795b`) |
+| Angular Karma Unit Suite | `npx ng test --watch=false --browsers=ChromeHeadless` | Windows host (`Edge 159`) | **PASS** | **`Executed 77 of 77 SUCCESS`** (`+9` new specs in `27dc6795b` for AG Grid stability, `authGuard`, `authInterceptor`) |
+| Angular Build | `npx ng build` | Windows host | **PASS (warnings)** | Exit `0`, initial bundle `542.92 kB` (`+42.92 kB` over budget), `menu.component.scss 48.88 kB`, `dijkstrajs` CommonJS, `NG8113` |
+| Locale Parity & npm Exact Pins | `check-i18n-locale-parity.py --sample 40` & `check-npm-exact-pins.py` | Windows host | **PASS** | `4,486` leaves across all 11 locales (`0` missing); `35` direct npm deps exact-pinned |
+| Backup & Non-Destructive Restore | `scripts/verify-backup.sh` | Windows Git Bash + PG 18 | **PASS** | **`BACKUP_VERIFY_OK migrations=185 tenants=52 users=38 products=18 tables=32 orders=18 assistance=4 ledger=0`**, SHA-256 `OK` |
+| Legacy E2E Script Comparison | `node e2e_comprehensive_37.mjs` (02:29 IST run) | Edge + Docker | **36/37 (script TZ note)** | Script `#34` passed UTC `2026-12-26` to `/reports/export` after `00:00 IST` (`2026-12-27`), causing date-bucket mismatch; timezone-aware API/UI reporting verified in `FUNC-046` & `FUNC-047` |
+
+**Historical `1,146` Execution Count Mapping:**
+- Prior baseline (`f19cc49b7`): `1,006 + 4` backend + `61` Karma + `6` ws-bridge + `37` E2E + `20` responsive + static/backup checks (`~1,146` total reported executions).
+- Current post-fix Phase 1 (`27dc6795b`): **`1,095 passed + 4 skipped` (`1,099`)** automated unit/integration tests + build/i18n/pins/backup gates, extended by **180 new automated scenarios** in `qa/`.
+
+### 2. Phase 2-4 Automated 180-Scenario Playwright (Chromium + WebKit) & API Suite (`qa/`, Commit `27dc6795b`)
+- **Command:** `cd qa && node clean_orphans.mjs && node run-all-qa.mjs` (source of truth: `qa/results/qa_summary.json`)
+- **Overall Result:** **`176 Passed / 4 Failed / 0 Skipped / 0 Blocked`** across `180` scenarios (`leftoverQaTenants: 0`).
+- **Full Scenario Ledger:** See [QA_180_SCENARIOS_RESULTS.md](QA_180_SCENARIOS_RESULTS.md) and [PERFORMANCE_BENCHMARK_REPORT.md](PERFORMANCE_BENCHMARK_REPORT.md).
+
+| Suite | Total | Passed | Failed | Skipped / Blocked | Observed Failures & Root Cause |
+|---|---|---|---|---|---|
+| `functional_50` | 50 | **49** | **1** | 0 / 0 | `FUNC-050` (WebKit `/staff/orders`): `1x` HTTP 500 on `POST /api/client-errors` from Angular `NG0100` (`BUG-020`) |
+| `ui_ux_25` | 25 | **24** | **1** | 0 / 0 | `UIUX-012` (Chromium `/menu/:token`): 3 visible `<button class="add-to-cart-btn">` lack text/`aria-label`/`title` (`BUG-022`) |
+| `security_20` | 20 | **20** | **0** | 0 / 0 | All IDOR, RBAC, JWT expiry/revocation (`1008`), refresh reuse, Table PIN, XSS, SQLi, SSRF, traversal, rate-limit & secret encryption checks passed |
+| `payments_billing_20` | 20 | **20** | **0** | 0 / 0 | All split-bill legs, tips, voiding, Manual UPI pending, Razorpay/Stripe/Revolut HMAC & replay, billing sync & invoice PDF checks passed |
+| `edge_cases_30` | 30 | **29** | **1** | 0 / 0 | `EDGE-029` (API upload): disguised shell script (`shell.png`, `image/png`) accepted HTTP `200 OK` without magic-byte verification (`BUG-021`/`SEC-007`) |
+| `performance_15` | 15 | **14** | **1** | 0 / 0 | `PERF-015` (Chromium `/staff/orders`): `9x` HTTP 500 on `POST /api/client-errors` triggered by Angular `NG0100` (`'35s ago' -> '36s ago'`) (`BUG-020`) |
+| `regression_20` | 20 | **20** | **0** | 0 / 0 | All AG Grid real-pointer Chromium & WebKit checks (`sameButton: true`, `originalButtonConnected: true`), keyboard `Enter`, `/billing-customers` `401`, WS token redaction, offline/online recovery, KDS routing, `BUG-012`, `BUG-019` SQL batching & Print PDF passed |
+
 - **Screenshots Captured (`10` PNGs):** `01_register_admin.png` through `10_reports_punjabi_tz.png` inside `deliverables/screenshots/`.
+- **Additional `27dc6795b` Evidence (`qa/artifacts/`):** `bug022_unlabeled_buttons.png`, `bug024_cold_fouk_menu.png`, `bug020_staff_orders_ng0100.png`, `bug021_upload_bypass.json`, `bug022_and_i18n_check.json`.
